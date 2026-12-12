@@ -861,7 +861,10 @@ const DefaultOffSettings = ["DebugMode", "SuperDebug", "ReplaceXM"];
 // chunk file, so whichever chunk happens to be evaluated last clobbers the others and the
 // editor randomly fails to load (microsoft/monaco-editor#5015). 0.52.2 ships a single bundle
 // and is not affected. cdnjs has no fixed release newer than 0.53.0 yet.
-const MonacoCDN = "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs";
+const MonacoCDNs = [
+    "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs",
+    "https://unpkg.com/monaco-editor@0.52.2/min/vs"
+];
 const AdminUserList = ["zhuchenrui2", "shanwenxiao", "chenlangning", "liushangchen", "admin"];
 
 // Pre-declared so that closures defined before the async init block can reference them
@@ -1101,44 +1104,33 @@ async function ensureMonaco() {
     return MonacoLoadPromise;
 }
 async function loadMonaco() {
-    const loaderUrl = MonacoCDN + '/loader.js';
-    if (typeof require === 'undefined' || typeof require.config === 'undefined') {
-        await new Promise((resolve, reject) => {
-            const s = document.createElement('script');
-            s.src = loaderUrl;
-            s.onload = () => {
-                try { require.config({ paths: { vs: MonacoCDN } }); } catch (e) {
-                    console.error(e);
-                    if (UtilityEnabled("DebugMode")) {
-                        DebugAlert(e);
-                    }
-                }
-                resolve();
+    const paths = [...MonacoCDNs];
+    while (typeof require === 'undefined' || typeof require.config !== 'function') {
+        if (!paths.length) throw new Error('Monaco loader unavailable');
+        const loaded = await new Promise(resolve => {
+            const script = document.createElement('script');
+            script.src = paths[0] + '/loader.js';
+            script.onload = () => resolve(typeof require !== 'undefined' && typeof require.config === 'function');
+            script.onerror = () => {
+                script.remove();
+                resolve(false);
             };
-            s.onerror = reject;
-            document.head.appendChild(s);
+            document.head.appendChild(script);
         });
-    } else {
-        try { require.config({ paths: { vs: MonacoCDN } }); } catch (e) {
-            console.error(e);
-            if (UtilityEnabled("DebugMode")) {
-                DebugAlert(e);
-            }
-        }
+        if (!loaded) paths.shift();
     }
+    // Monaco's AMD loader retries module paths in order. Drop a failed loader
+    // host so the stylesheet, C++ mode and worker use the working CDN too.
+    require.config({paths: {vs: paths}});
     await new Promise((resolve, reject) => {
-        let check = null;
-        const done = () => { if (check) clearInterval(check); clearTimeout(timeout); resolve(); };
-        const timeout = setTimeout(() => { if (check) clearInterval(check); reject(new Error('Monaco load timeout')); }, 30000);
-        try {
-            require(['vs/editor/editor.main'], function() { done(); });
-        } catch (e) {
-            check = setInterval(() => { if (typeof monaco !== 'undefined') done(); }, 50);
-            console.error(e);
-            if (UtilityEnabled("DebugMode")) {
-                DebugAlert(e);
-            }
-        }
+        const timeout = setTimeout(() => reject(new Error('Monaco load timeout')), 30000);
+        require(['vs/editor/editor.main'], () => {
+            clearTimeout(timeout);
+            resolve();
+        }, error => {
+            clearTimeout(timeout);
+            reject(error);
+        });
     });
 }
 
