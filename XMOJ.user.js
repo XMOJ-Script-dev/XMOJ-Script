@@ -22,6 +22,8 @@
 // @grant        unsafeWindow
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_listValues
+// @grant        GM_deleteValue
 // @grant        GM_cookie
 // @grant        GM_getResourceText
 // @homepage     https://www.xmoj-script.uk/
@@ -2002,43 +2004,64 @@ let GetPHPSESSIDOrReset = () => {
 // Keep the developer server's credentials separate, including across retries.
 const localBackend = UtilityEnabled("SuperDebug");
 const backendTokenKey = localBackend ? "LocalBackendToken" : "BackendToken";
-const pendingLogoutKey = backendTokenKey + "PendingLogout";
+const activeSessionKey = backendTokenKey + "ActiveId";
+const pendingLogoutPrefix = backendTokenKey + "PendingLogout:";
 const logoutGenerationKey = backendTokenKey + "LogoutGeneration";
+
+// getRandomValues also works on the HTTP origins supported by the userscript.
+// Keep both tokens and usernames out of storage keys.
+function NewSessionId() {
+    return crypto.getRandomValues(new Uint32Array(4)).join("-");
+}
+
+// Login publishes a fresh record, then points readers at it. Clearing only
+// deletes the record we read, never the shared pointer or a newer record.
+// The unversioned key is the 4.1.0 session and is never reused for new logins.
+function ReadBackendSession() {
+    const id = GM_getValue(activeSessionKey, "");
+    const key = id ? backendTokenKey + ":" + id : backendTokenKey;
+    const stored = GM_getValue(key, null);
+    return stored?.Token ? {key, Token: stored.Token, Username: stored.Username} : null;
+}
 let GetStoredBackendToken = () => {
-    const stored = GM_getValue(backendTokenKey, null);
-    if (!stored?.Token || !CurrentUsername || stored.Username !== CurrentUsername) return "";
+    const stored = ReadBackendSession();
+    if (!stored || !CurrentUsername || stored.Username !== CurrentUsername) return "";
     backendTokenFailure = null;
     return stored.Token;
 };
-// Compare against the request's own token. A late reply must never remove
-// a newer session written by a parallel request or a different tab.
 function ClearBackendToken(token) {
-    if (token && GetStoredBackendToken() === token) GM_setValue(backendTokenKey, null);
+    const stored = ReadBackendSession();
+    if (stored && stored.Username === CurrentUsername && stored.Token === token) {
+        GM_deleteValue(stored.key);
+    }
 }
 
-// Pending credentials are only used for Logout, never to authenticate other
-// requests. Retry on a later page load if this one goes offline or navigates.
+// One key per revocation. A retry completing in one tab must never rewrite
+// the set of pending operations being added or removed by another tab.
 const revocations = new Map();
 function RetryPendingLogouts() {
-    // A retired token is never used again. Drop it after the backend's
-    // 30-day inactivity lifetime even if the server has stayed unreachable.
-    const pending = GM_getValue(pendingLogoutKey, []);
-    const active = pending.filter(entry => entry.expires > Date.now());
-    if (active.length !== pending.length) GM_setValue(pendingLogoutKey, active);
-    for (const entry of active) RevokeToken(entry.token);
+    for (const key of GM_listValues()) {
+        if (!key.startsWith(pendingLogoutPrefix)) continue;
+        const entry = GM_getValue(key, null);
+        if (!entry?.token || !(entry.expires > Date.now())) {
+            GM_deleteValue(key);
+            continue;
+        }
+        RevokeToken(entry.token, key);
+    }
 }
-function RevokeToken(token) {
+function RevokeToken(token, pendingKey) {
     if (revocations.has(token)) return revocations.get(token);
-    const pending = GM_getValue(pendingLogoutKey, []);
-    if (!pending.some(entry => entry.token === token)) {
+    const key = pendingKey || pendingLogoutPrefix + NewSessionId();
+    if (!pendingKey) {
+        // Match the backend's 30-day inactivity lifetime. Pending credentials
+        // are only used for Logout, never to authenticate other requests.
         const expires = Date.now() + 30 * 24 * 60 * 60 * 1000;
-        GM_setValue(pendingLogoutKey, [...pending, {token, expires}]);
+        GM_setValue(key, {token, expires});
     }
     const operation = new Promise((resolve) => {
         PostAPI("Logout", {Token: token}, {}, 2000, true, response => {
-            if (response?.Success || response?.Data?.TokenInvalid) {
-                GM_setValue(pendingLogoutKey, GM_getValue(pendingLogoutKey, []).filter(item => item.token !== token));
-            }
+            if (response?.Success || response?.Data?.TokenInvalid) GM_deleteValue(key);
             resolve();
         }, resolve);
     }).catch(() => {
@@ -2093,7 +2116,7 @@ let PostAPI = (Action, Authentication, Data, timeout, StrictStatus, OnResult, On
 };
 let ExchangeBackendToken = () => {
     const username = CurrentUsername;
-    const previous = GM_getValue(backendTokenKey, null);
+    const previous = ReadBackendSession();
     const generation = GM_getValue(logoutGenerationKey, 0);
     return new Promise((resolve, reject) => {
         if (!CurrentUsername) {
@@ -2110,7 +2133,7 @@ let ExchangeBackendToken = () => {
         PostAPI("Login", {"SessionID": Session, "Username": CurrentUsername}, {}, 15000, true, (Response) => {
             if (Response && Response.Success && Response.Data && typeof Response.Data.Token === "string" && Response.Data.Token !== "") {
                 const token = Response.Data.Token;
-                const stored = GM_getValue(backendTokenKey, null);
+                const stored = ReadBackendSession();
                 if (backendLoggingOut || username !== CurrentUsername || generation !== GM_getValue(logoutGenerationKey, 0) ||
                     (stored && stored.Username !== username && stored.Token !== previous?.Token)) {
                     // Wait for the revocation attempt before allowing navigation.
@@ -2124,8 +2147,19 @@ let ExchangeBackendToken = () => {
                     resolve(stored.Token);
                     return;
                 }
-                if (stored?.Token && stored.Token !== token) RevokeToken(stored.Token);
-                GM_setValue(backendTokenKey, {Token: token, Username: username});
+                const id = NewSessionId();
+                const key = backendTokenKey + ":" + id;
+                GM_setValue(key, {Token: token, Username: username});
+                GM_setValue(activeSessionKey, id);
+                if (stored) {
+                    if (stored.Token !== token) RevokeToken(stored.Token);
+                    GM_deleteValue(stored.key);
+                }
+                if (generation !== GM_getValue(logoutGenerationKey, 0)) {
+                    GM_deleteValue(key);
+                    RevokeToken(token).then(() => reject("登录状态已变更"));
+                    return;
+                }
                 resolve(token);
             } else if (Response && Response.Message === "访问的页面不存在") {
                 backendLegacyAuth = true;
@@ -2171,14 +2205,14 @@ let RevokeAllBackendTokens = (CallBack) => {
 // late response gets revoked before the native logout navigates away.
 let RevokeBackendToken = (callback) => {
     backendLoggingOut = true;
-    // Invalidate exchanges already in flight in other tabs sharing GM storage.
-    GM_setValue(logoutGenerationKey, GM_getValue(logoutGenerationKey, 0) + 1);
+    // A read/increment/write can publish the same generation from two tabs.
+    GM_setValue(logoutGenerationKey, NewSessionId());
     if (notificationSocketReconnectTimer) clearTimeout(notificationSocketReconnectTimer);
     if (notificationSocket) notificationSocket.close();
-    const stored = GM_getValue(backendTokenKey, null);
+    const stored = ReadBackendSession();
     if (stored?.Token && (!CurrentUsername || stored.Username === CurrentUsername)) {
         RevokeToken(stored.Token);
-        GM_setValue(backendTokenKey, null);
+        GM_deleteValue(stored.key);
     }
     Promise.allSettled([backendTokenRequest, ...revocations.values()]).then(callback);
 };
