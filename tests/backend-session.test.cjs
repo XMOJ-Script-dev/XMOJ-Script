@@ -25,7 +25,10 @@ function Page(storage = {}, settings = {}) {
         URL, crypto: webcrypto, console: {log, error: log}, CurrentUsername: 'Viewer',
         location: new URL('https://fixture.test/index.php'),
         document: {cookie: 'PHPSESSID=sample-session', addEventListener: (name, fn) => { click = fn; }},
-        window: {fetch: async url => { native.push(url); return 'response'; }},
+        window: {fetch: async (url, options) => {
+            native.push({url, options});
+            return settings.fetch ? settings.fetch() : {ok: true};
+        }},
         GM_info: {script: {version: 'test'}}, UtilityEnabled: key => settings[key] ?? key === 'RedactLogs',
         GM_getValue: (key, fallback) => storage[key] ?? fallback,
         GM_setValue: (key, value) => { storage[key] = value; },
@@ -84,7 +87,7 @@ for (const ui of ['classic', 'web']) {
         assert.equal(page.context.location.pathname, '/index.php');
         page.requests[1].reply({Success: true});
         await Promise.all([connecting, logout, flush()]);
-        if (ui === 'web') assert.deepEqual(page.native, ['/api/logout']);
+        if (ui === 'web') assert.deepEqual(page.native, [{url: '/api/logout', options: {method: 'POST'}}]);
         else assert.equal(page.context.location.pathname, '/logout.php');
         await page.connect();
         assert.equal(page.sockets.length, 0);
@@ -104,6 +107,7 @@ test('parallel notifications and API calls share one login, and socket messages 
     await Promise.all(connecting);
     assert.equal(page.sockets.length, 1);
     const socket = page.sockets[0];
+    assert.equal(socket.url.searchParams.get('Token'), 'sample-token');
     assert.equal(socket.url.searchParams.has('IssueToken'), false);
     assert.equal(socket.url.searchParams.has('SessionID'), false);
     socket.onmessage({data: JSON.stringify({type: 'connected', token: 'unused-token'})});
@@ -135,7 +139,7 @@ for (const failure of ['timeout', 'error', 'abort', 'server rejection']) {
         const logout = page.context.window.fetch('/api/logout', {method: 'POST'});
         if (failure === 'server rejection') page.requests[0].reply({Success: false});
         else page.requests[0][failure]();
-        assert.equal(await logout, 'response');
+        assert.equal((await logout).ok, true);
         assert.equal(page.session(), null);
         const next = Page(page.storage);
         next.request();
@@ -162,6 +166,7 @@ test('account changes retire the previous credential and preserve the new accoun
 test('a late response from another account cannot overwrite the current session', async () => {
     const page = Page();
     page.request();
+    page.context.CurrentUsername = 'Another';
     page.storage.BackendToken = record('other-tab', 'Another');
     page.requests[0].reply(issued('discard'));
     assert.deepEqual(page.requests[1].auth, {Token: 'discard'});
@@ -263,7 +268,7 @@ for (const [label, response] of [
     });
 }
 
-test('overlapping logouts publish different IDs and invalidate an intervening login', async () => {
+test('overlapping logouts publish different IDs and block an intervening login', async () => {
     const storage = {};
     const first = Page(storage), second = Page(storage), viewer = Page(storage);
     const write = second.context.GM_setValue;
@@ -278,9 +283,7 @@ test('overlapping logouts publish different IDs and invalidate an intervening lo
     };
     second.classicLogout();
     assert.notEqual(storage.BackendTokenLogoutGeneration, firstID);
-    viewer.requests[0].reply(issued('delayed'));
-    assert.deepEqual(viewer.actions(), ['Login', 'Logout']);
-    viewer.requests[1].reply({Success: true});
+    assert.deepEqual(viewer.actions(), []);
     await flush();
     assert.equal(viewer.session(), null);
     assert.equal(viewer.failures.length, 1);
@@ -323,7 +326,6 @@ for (const mode of ['invalid response', 'logout']) {
             if (key === oldKey) {
                 // Pause at the delete boundary, after the old record was read.
                 storage['BackendToken:replacement'] = record('new');
-                storage.BackendTokenActiveId = 'replacement';
             }
             remove(key);
         };
@@ -339,3 +341,91 @@ for (const mode of ['invalid response', 'logout']) {
         if (mode === 'invalid response') assert.equal(first.requests.at(-1).auth.Token, 'new');
     });
 }
+
+test('another tab cannot begin login before the native logout response', async () => {
+    const storage = {};
+    let finish;
+    const first = Page(storage, {fetch: () => new Promise(resolve => { finish = resolve; })});
+    const second = Page(storage);
+    const logout = first.context.window.fetch('/api/logout', {method: 'POST'});
+    await flush();
+    second.request();
+    await second.connect();
+    assert.deepEqual(second.actions(), []);
+    assert.equal(second.sockets.length, 0);
+    assert.equal(second.failures.length, 1);
+    finish({ok: true});
+    await logout;
+    assert.equal(second.run('LogoutInProgress()'), false);
+});
+
+for (const failure of ['HTTP error', 'rejected fetch']) {
+    test('failed native logout resumes authenticated requests and notifications on ' + failure, async () => {
+        const page = Page({BackendToken: record('old')}, {fetch: async () => {
+            if (failure === 'rejected fetch') throw new Error('network');
+            return {ok: false, status: 503};
+        }});
+        await page.connect();
+        const logout = page.context.window.fetch('/api/logout', {method: 'POST'});
+        page.requests[0].reply({Success: true});
+        if (failure === 'rejected fetch') await assert.rejects(logout, /network/);
+        else assert.equal((await logout).status, 503);
+        assert.equal(page.timers.length, 1);
+        page.timers[0]();
+        page.request();
+        assert.deepEqual(page.actions(), ['Logout', 'Login']);
+        page.requests[1].reply(issued('fresh'));
+        await flush();
+        assert.equal(page.sockets[1].url.searchParams.get('Token'), 'fresh');
+        assert.equal(page.requests[2].auth.Token, 'fresh');
+    });
+}
+
+test('concurrent accounts keep their own sessions through overlapping writes and logout', async () => {
+    const storage = {};
+    const first = Page(storage), second = Page(storage);
+    second.context.CurrentUsername = 'Other';
+    first.request();
+    second.request();
+    const write = first.context.GM_setValue;
+    first.context.GM_setValue = (key, value) => {
+        if (key.startsWith('BackendToken:')) second.requests[0].reply(issued('other-tab'));
+        write(key, value);
+    };
+    first.requests[0].reply(issued('first-tab'));
+    await flush();
+    assert.equal(first.requests[1].auth.Token, 'first-tab');
+    assert.equal(second.requests[1].auth.Token, 'other-tab');
+    assert.equal(first.session().Token, 'first-tab');
+    assert.equal(second.session().Token, 'other-tab');
+    first.classicLogout();
+    assert.deepEqual(first.requests[2].auth, {Token: 'first-tab'});
+    first.requests[2].reply({Success: true});
+    second.request();
+    assert.equal(second.requests[2].auth.Token, 'other-tab');
+    assert.equal(second.session().Token, 'other-tab');
+});
+
+test('a late result from before logout cannot reach an authenticated success callback', async () => {
+    const storage = {BackendToken: record('old')};
+    const viewer = Page(storage), other = Page(storage);
+    viewer.run('RequestAPI("GetUserInfo", {}, () => { window.saved = true; }, failure)');
+    const logout = other.context.window.fetch('/api/logout', {method: 'POST'});
+    other.requests[0].reply({Success: true});
+    await logout;
+    viewer.requests[0].reply({Success: true});
+    assert.equal(viewer.context.window.saved, undefined);
+    assert.equal(viewer.failures.length, 1);
+});
+
+test('successful legacy LogoutAll clears only the credential that initiated it', () => {
+    for (const replaced of [false, true]) {
+        const page = Page({BackendToken: record('initial')});
+        page.run('RevokeAllBackendTokens(() => {})');
+        page.requests[0].reply({Success: false, Message: '参数Token未知'});
+        assert.equal(page.requests[1].auth.SessionID, 'sample-session');
+        if (replaced) page.storage.BackendToken = record('replacement');
+        page.requests[1].reply({Success: true});
+        assert.equal(page.session()?.Token, replaced ? 'replacement' : undefined);
+    }
+});

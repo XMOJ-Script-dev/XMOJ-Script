@@ -1871,6 +1871,10 @@ let clearCredential = async () => {
 // for the PHPSESSID, so it survives xmoj's daily logouts and our auto-login.
 // It lives in GM storage, which the page itself can't read.
 let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
+    const authenticated = !unauthenticatedActions.includes(Action);
+    const generation = authenticated ? LogoutGeneration() : null;
+    const originalToken = Action === "LogoutAll" ? GetStoredBackendToken() : "";
+    const cancelled = () => authenticated && (LogoutInProgress() || generation !== LogoutGeneration());
     let completed = false;
     let Fail = (message) => {
         if (completed) return;
@@ -1888,7 +1892,7 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
     };
     let Send = (Authentication, Retried) => {
         // A queued request or a retry may resume after native logout started.
-        if (backendLoggingOut && !unauthenticatedActions.includes(Action)) {
+        if (cancelled()) {
             Fail("正在退出登录");
             return;
         }
@@ -1900,6 +1904,11 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
     };
     let OnResult = (result, Authentication, Retried) => {
         if (completed) return;
+        // A logout can start (and even finish) while the transport is busy.
+        if (cancelled()) {
+            Fail("正在退出登录");
+            return;
+        }
         // A body like `null` is the caller's to report, so only look inside
         // real results.
         // A backend rolled back to before tokens rejects the field outright.
@@ -1930,7 +1939,9 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
             }
         }
         if (Action === "LogoutAll" && result && result.Success) {
-            ClearBackendToken(Authentication.Token);
+            // Legacy fallback authenticates with the cookie and loses the
+            // original token. Clear only that session, never a newer one.
+            ClearBackendToken(Authentication.Token || originalToken);
         }
         completed = true;
         try {
@@ -1940,7 +1951,7 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
         }
     };
     try {
-        if (unauthenticatedActions.includes(Action)) {
+        if (!authenticated) {
             Send({}, {Token: true, Session: true});
             return;
         }
@@ -2004,9 +2015,10 @@ let GetPHPSESSIDOrReset = () => {
 // Keep the developer server's credentials separate, including across retries.
 const localBackend = UtilityEnabled("SuperDebug");
 const backendTokenKey = localBackend ? "LocalBackendToken" : "BackendToken";
-const activeSessionKey = backendTokenKey + "ActiveId";
+const sessionPrefix = backendTokenKey + ":";
 const pendingLogoutPrefix = backendTokenKey + "PendingLogout:";
 const logoutGenerationKey = backendTokenKey + "LogoutGeneration";
+const logoutMarkerPrefix = backendTokenKey + "LoggingOut:";
 
 // getRandomValues also works on the HTTP origins supported by the userscript.
 // Keep both tokens and usernames out of storage keys.
@@ -2014,14 +2026,22 @@ function NewSessionId() {
     return crypto.getRandomValues(new Uint32Array(4)).join("-");
 }
 
-// Login publishes a fresh record, then points readers at it. Clearing only
-// deletes the record we read, never the shared pointer or a newer record.
-// The unversioned key is the 4.1.0 session and is never reused for new logins.
+// Each login has its own key. Tabs signed in as different users never
+// overwrite each other. The 4.1.0 key is read for upgrades, never reused.
+function BackendSessions(username) {
+    const keys = GM_listValues().filter(key => key.startsWith(sessionPrefix)).sort();
+    keys.push(backendTokenKey);
+    const sessions = [];
+    for (const key of keys) {
+        const stored = GM_getValue(key, null);
+        if (stored?.Token && (!username || stored.Username === username)) {
+            sessions.push({key, Token: stored.Token, Username: stored.Username});
+        }
+    }
+    return sessions;
+}
 function ReadBackendSession() {
-    const id = GM_getValue(activeSessionKey, "");
-    const key = id ? backendTokenKey + ":" + id : backendTokenKey;
-    const stored = GM_getValue(key, null);
-    return stored?.Token ? {key, Token: stored.Token, Username: stored.Username} : null;
+    return BackendSessions(CurrentUsername)[0] || null;
 }
 let GetStoredBackendToken = () => {
     const stored = ReadBackendSession();
@@ -2030,10 +2050,30 @@ let GetStoredBackendToken = () => {
     return stored.Token;
 };
 function ClearBackendToken(token) {
-    const stored = ReadBackendSession();
-    if (stored && stored.Username === CurrentUsername && stored.Token === token) {
-        GM_deleteValue(stored.key);
+    if (!CurrentUsername || !token) return;
+    for (const stored of BackendSessions(CurrentUsername)) {
+        if (stored.Token === token) GM_deleteValue(stored.key);
     }
+}
+
+// An epoch invalidates work started before logout. A separate marker blocks
+// new work until the native request completes. Separate markers prevent two
+// overlapping logouts from releasing each other's guard.
+function LogoutGeneration() {
+    return GM_getValue(logoutGenerationKey, "");
+}
+function LogoutInProgress() {
+    if (backendLoggingOut) return true;
+    for (const key of GM_listValues()) {
+        if (!key.startsWith(logoutMarkerPrefix)) continue;
+        const marker = GM_getValue(key, null);
+        if (!marker || marker.expires <= Date.now()) {
+            GM_deleteValue(key);
+        } else if (!marker.username || marker.username === CurrentUsername) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // One key per revocation. A retry completing in one tab must never rewrite
@@ -2116,11 +2156,15 @@ let PostAPI = (Action, Authentication, Data, timeout, StrictStatus, OnResult, On
 };
 let ExchangeBackendToken = () => {
     const username = CurrentUsername;
-    const previous = ReadBackendSession();
-    const generation = GM_getValue(logoutGenerationKey, 0);
+    const legacy = GM_getValue(backendTokenKey, null);
+    const generation = LogoutGeneration();
     return new Promise((resolve, reject) => {
         if (!CurrentUsername) {
             reject("用户未登录");
+            return;
+        }
+        if (LogoutInProgress()) {
+            reject("正在退出登录");
             return;
         }
         let Session = GetPHPSESSIDOrReset();
@@ -2133,34 +2177,35 @@ let ExchangeBackendToken = () => {
         PostAPI("Login", {"SessionID": Session, "Username": CurrentUsername}, {}, 15000, true, (Response) => {
             if (Response && Response.Success && Response.Data && typeof Response.Data.Token === "string" && Response.Data.Token !== "") {
                 const token = Response.Data.Token;
-                const stored = ReadBackendSession();
-                if (backendLoggingOut || username !== CurrentUsername || generation !== GM_getValue(logoutGenerationKey, 0) ||
-                    (stored && stored.Username !== username && stored.Token !== previous?.Token)) {
-                    // Wait for the revocation attempt before allowing navigation.
+                const changed = () => username !== CurrentUsername || LogoutInProgress() || generation !== LogoutGeneration();
+                if (changed()) {
                     RevokeToken(token).then(() => reject("登录状态已变更"));
                     return;
                 }
-                backendTokenFailure = null;
-                if (stored?.Token && stored.Username === username) {
-                    // A parallel tab already exchanged this account's session.
-                    if (stored.Token !== token) RevokeToken(token);
-                    resolve(stored.Token);
-                    return;
-                }
-                const id = NewSessionId();
-                const key = backendTokenKey + ":" + id;
+                const key = sessionPrefix + NewSessionId();
                 GM_setValue(key, {Token: token, Username: username});
-                GM_setValue(activeSessionKey, id);
-                if (stored) {
-                    if (stored.Token !== token) RevokeToken(stored.Token);
-                    GM_deleteValue(stored.key);
-                }
-                if (generation !== GM_getValue(logoutGenerationKey, 0)) {
+                if (changed()) {
                     GM_deleteValue(key);
                     RevokeToken(token).then(() => reject("登录状态已变更"));
                     return;
                 }
-                resolve(token);
+                // Retire the previous single-slot credential on upgrade.
+                if (legacy?.Token && legacy.Username !== username) {
+                    if (legacy.Token !== token) RevokeToken(legacy.Token);
+                    GM_deleteValue(backendTokenKey);
+                }
+                // If two tabs committed together, both choose the same key.
+                const [active, ...duplicates] = BackendSessions(username);
+                if (!active) {
+                    reject("登录状态已变更");
+                    return;
+                }
+                for (const duplicate of duplicates) {
+                    if (duplicate.Token !== active.Token) RevokeToken(duplicate.Token);
+                    GM_deleteValue(duplicate.key);
+                }
+                backendTokenFailure = null;
+                resolve(active.Token);
             } else if (Response && Response.Message === "访问的页面不存在") {
                 backendLegacyAuth = true;
                 resolve("");
@@ -2169,7 +2214,9 @@ let ExchangeBackendToken = () => {
             }
         }, reject);
     }).catch((Message) => {
-        backendTokenFailure = {"Time": new Date().getTime(), "Message": Message};
+        if (generation === LogoutGeneration() && username === CurrentUsername && !LogoutInProgress()) {
+            backendTokenFailure = {Time: Date.now(), Message, username};
+        }
         throw Message;
     });
 };
@@ -2181,12 +2228,12 @@ let LegacyAuthentication = () => {
 // API calls and notifications share one Login. Older backends return an
 // empty token to select legacy authentication for the rest of this page.
 let GetBackendToken = () => {
-    if (backendLoggingOut) return Promise.reject("正在退出登录");
+    if (LogoutInProgress()) return Promise.reject("正在退出登录");
     if (backendLegacyAuth) return Promise.resolve("");
     const token = GetStoredBackendToken();
     if (token) return Promise.resolve(token);
     if (backendTokenRequest) return backendTokenRequest;
-    if (backendTokenFailure && Date.now() - backendTokenFailure.Time < backendTokenRetryDelay) {
+    if (backendTokenFailure && backendTokenFailure.username === CurrentUsername && Date.now() - backendTokenFailure.Time < backendTokenRetryDelay) {
         return Promise.reject(backendTokenFailure.Message);
     }
     backendTokenRequest = ExchangeBackendToken().finally(() => {
@@ -2205,16 +2252,22 @@ let RevokeAllBackendTokens = (CallBack) => {
 // late response gets revoked before the native logout navigates away.
 let RevokeBackendToken = (callback) => {
     backendLoggingOut = true;
-    // A read/increment/write can publish the same generation from two tabs.
-    GM_setValue(logoutGenerationKey, NewSessionId());
-    if (notificationSocketReconnectTimer) clearTimeout(notificationSocketReconnectTimer);
+    const id = NewSessionId();
+    const marker = logoutMarkerPrefix + id;
+    // Navigation-based logout has no completion callback. Bound the marker
+    // in case the tab closes or never returns from the classic site.
+    GM_setValue(marker, {username: CurrentUsername, expires: Date.now() + 60000});
+    GM_setValue(logoutGenerationKey, id);
+    if (notificationSocketReconnectTimer) {
+        clearTimeout(notificationSocketReconnectTimer);
+        notificationSocketReconnectTimer = null;
+    }
     if (notificationSocket) notificationSocket.close();
-    const stored = ReadBackendSession();
-    if (stored?.Token && (!CurrentUsername || stored.Username === CurrentUsername)) {
+    for (const stored of BackendSessions(CurrentUsername)) {
         RevokeToken(stored.Token);
         GM_deleteValue(stored.key);
     }
-    Promise.allSettled([backendTokenRequest, ...revocations.values()]).then(callback);
+    Promise.allSettled([backendTokenRequest, ...revocations.values()]).then(() => callback(marker));
 };
 // The site's own logout, the classic logout.php link or the /web app's
 // POST /api/logout, knows nothing of our token, which outlives xmoj
@@ -2243,7 +2296,22 @@ let InterceptNativeLogout = () => {
         } catch (e) {
         }
         if (isLogout) {
-            return new Promise((resolve) => RevokeBackendToken(resolve)).then(() => nativeFetch.apply(this, args));
+            const reconnect = !!(notificationSocket || notificationSocketReconnectTimer);
+            return new Promise(resolve => RevokeBackendToken(resolve)).then(async marker => {
+                let succeeded = false;
+                try {
+                    const response = await nativeFetch.apply(this, args);
+                    succeeded = response.ok;
+                    return response;
+                } finally {
+                    GM_deleteValue(marker);
+                    if (!succeeded) {
+                        backendLoggingOut = false;
+                        backendTokenFailure = null;
+                        if (reconnect) ReconnectNotificationSocket();
+                    }
+                }
+            });
         }
         return nativeFetch.apply(this, args);
     };
@@ -2313,7 +2381,7 @@ let notificationSocketReconnectTimer = null;
 let notificationSocketTokenFailures = 0;
 
 async function ConnectNotificationSocket() {
-    if (backendLoggingOut || !CurrentUsername) return;
+    if (LogoutInProgress() || !CurrentUsername) return;
     try {
         if (notificationSocketReconnectTimer) {
             clearTimeout(notificationSocketReconnectTimer);
@@ -2322,7 +2390,7 @@ async function ConnectNotificationSocket() {
         // Only Login issues tokens. A slow socket cannot overwrite an HTTP
         // session, and concurrent connects reuse the same pending exchange.
         const token = await GetBackendToken();
-        if (backendLoggingOut || (!backendLegacyAuth && token !== GetStoredBackendToken())) return;
+        if (LogoutInProgress() || (!backendLegacyAuth && token !== GetStoredBackendToken())) return;
         if (notificationSocket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(notificationSocket.readyState)) return;
         const endpoint = localBackend ? "ws://127.0.0.1:8787" : "wss://api.xmoj-script.uk";
         const url = new URL("/ws/notifications", endpoint);
@@ -2339,7 +2407,7 @@ async function ConnectNotificationSocket() {
         notificationSocket = socket;
 
         socket.onopen = () => {
-            if (backendLoggingOut || socket !== notificationSocket) return socket.close();
+            if (LogoutInProgress() || socket !== notificationSocket) return socket.close();
             opened = true;
             notificationSocketTokenFailures = 0;
             if (UtilityEnabled("DebugMode")) {
@@ -2365,7 +2433,7 @@ async function ConnectNotificationSocket() {
         };
 
         socket.onmessage = event => {
-            if (!backendLoggingOut && socket === notificationSocket) HandleNotificationMessage(event);
+            if (!LogoutInProgress() && socket === notificationSocket) HandleNotificationMessage(event);
         };
         // Error events and thrown exceptions may contain the full handshake URL.
         socket.onerror = () => {
