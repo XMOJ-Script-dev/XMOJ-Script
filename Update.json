@@ -4021,6 +4021,41 @@
                 }
             ],
             "Notes": "修复了新版 /web 比赛题目页面上，题目切换器遮挡题面左侧内容的问题。"
+        },
+        "4.1.0": {
+            "UpdateDate": 1797082625127,
+            "Prerelease": false,
+            "UpdateContents": [
+                {
+                    "PR": 1059,
+                    "Description": "Add 'liushangchen' to AdminUserList"
+                },
+                {
+                    "PR": 1061,
+                    "Description": "Hide the message button on your own profile"
+                },
+                {
+                    "PR": 1062,
+                    "Description": "Change dev domain to https://dev.xmoj-script.uk/"
+                },
+                {
+                    "PR": 1064,
+                    "Description": "Authenticate to the backend with our own session token"
+                },
+                {
+                    "PR": 1065,
+                    "Description": "Invite beta testers into debug mode; keep everyone else out of SuperDebug"
+                },
+                {
+                    "PR": 1071,
+                    "Description": "Fix ReplaceXM (小明 → 高老师) on the /web contest pages"
+                },
+                {
+                    "PR": 1073,
+                    "Description": "fix: keep /web problem statements clear of the problem switcher"
+                }
+            ],
+            "Notes": "<p>论坛、短消息和通知现在使用插件自己的会话令牌，减少反复登录验证。调试日志默认隐藏登录凭证。</p>\n<p>新增「注销所有设备」，可让所有设备上的插件登录凭证失效。其他设备上的 XMOJ 账号仍会保持登录，插件可能会自动重新登录。<strong>如果怀疑账号被他人使用，请先修改 XMOJ 密码，再使用此功能。</strong></p>\n<p>新版比赛页面的题目切换器不再遮挡题面。开启文字替换后，在比赛中切换题目也能把「小明」替换为「高老师」。查看自己的个人中心时，页面会隐藏「短消息」按钮。</p>\n<p>想抢先体验测试版，可以在设置里开启「调试模式」。开发者使用的「本地调试模式」不再参与云同步，开启后可在页面底部一键关闭。</p>"
         }
     }
 }
