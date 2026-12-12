@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         XMOJ
-// @version      4.0.0
+// @version      4.1.0
 // @description  XMOJ增强脚本
 // @author       @XMOJ-Script-dev, @langningchen and the community
 // @namespace    https://github/langningchen
@@ -157,6 +157,14 @@ const initiallyEnglishLanguage = InitializeChineseLanguage();
 // inside it; InitializeContestWebApp maps its Bootstrap 3 markup to Bootstrap 5.
 function IsContestWebApp(pathname = location.pathname) {
     return pathname === "/web" || pathname.startsWith("/web/");
+}
+
+// The ReplaceXM substitutions of main(), in the same order, for the /web app's
+// text nodes. The last two undo what "我" → "高老师" does to "我们" and "自我".
+function ReplaceXMText(text) {
+    return String(text).replaceAll("我", "高老师").replaceAll("小明", "高老师").replaceAll("下海", "上海").replaceAll("海上", "上海")
+        .replaceAll("小红", "徐师娘").replaceAll("小粉", "彩虹").replaceAll("提交上节课的代码", "自动提交当年代码")
+        .replaceAll("高老师们", "我们").replaceAll("自高老师", "自我");
 }
 
 function GetContestRoute(url = location.href) {
@@ -852,7 +860,7 @@ const DefaultOffSettings = ["DebugMode", "SuperDebug", "ReplaceXM"];
 // editor randomly fails to load (microsoft/monaco-editor#5015). 0.52.2 ships a single bundle
 // and is not affected. cdnjs has no fixed release newer than 0.53.0 yet.
 const MonacoCDN = "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs";
-const AdminUserList = ["zhuchenrui2", "shanwenxiao", "chenlangning", "admin"];
+const AdminUserList = ["zhuchenrui2", "shanwenxiao", "chenlangning", "liushangchen", "admin"];
 
 // Pre-declared so that closures defined before the async init block can reference them
 let CurrentUsername;
@@ -881,7 +889,7 @@ let PurifyHTML = (Input) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 }
@@ -891,6 +899,10 @@ let SmartAlert = (Message) => {
     }
     localStorage.setItem("UserScript-Alert", Message);
 }
+// Shown to DebugMode users (mostly beta testers, not developers) when something throws.
+let DebugAlert = (e) => {
+    SmartAlert("XMOJ-Script 的某个功能出了点小问题，感谢你帮忙测试！\n\n" + e + "\n\n" + "方便的话，请到 GitHub 提交 issue，附上控制台日志和复现步骤。\n（如果嫌提示烦，可以在设置中关闭调试模式）");
+};
 /**
  * Calculates the relative time based on the input date.
  * @param {string|Date} Input - The input date.
@@ -921,7 +933,7 @@ let GetRelativeTime = (Input) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1005,7 +1017,7 @@ let GetUserInfo = async (Username) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1070,7 +1082,7 @@ let GetUserBadge = async (Username) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1096,7 +1108,7 @@ async function loadMonaco() {
                 try { require.config({ paths: { vs: MonacoCDN } }); } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
                 resolve();
@@ -1108,7 +1120,7 @@ async function loadMonaco() {
         try { require.config({ paths: { vs: MonacoCDN } }); } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
@@ -1122,7 +1134,7 @@ async function loadMonaco() {
             check = setInterval(() => { if (typeof monaco !== 'undefined') done(); }, 50);
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     });
@@ -1149,7 +1161,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
             return null;
         }
@@ -1168,13 +1180,13 @@ async function createMonacoEditor(containerOrId, options = {}) {
                 } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
                 try { container.style.height = available + 'px'; } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
                 if (innerHost) {
@@ -1188,21 +1200,21 @@ async function createMonacoEditor(containerOrId, options = {}) {
                     } catch (e) {
                         console.error(e);
                         if (UtilityEnabled("DebugMode")) {
-                            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                            DebugAlert(e);
                         }
                     }
                 }
                 if (callLayout) try { if (ed && ed.layout) ed.layout(); } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
             }
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     };
@@ -1237,7 +1249,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
     try { applyAutoFit(false, editor); } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
     // after creation, ensure Monaco layout matches the computed size and listen for viewport changes
@@ -1251,14 +1263,14 @@ async function createMonacoEditor(containerOrId, options = {}) {
             try { editor.onDidDispose(() => { window.removeEventListener('resize', _autoFitHandler); window.removeEventListener('orientationchange', _autoFitHandler); window.removeEventListener('scroll', _autoFitHandler); }); } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
         }
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
     try {
@@ -1269,14 +1281,14 @@ async function createMonacoEditor(containerOrId, options = {}) {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
     let saveTimer = null;
     const doSave = () => { try { localStorage.setItem(key, editor.getValue()); } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     } };
     editor.onDidChangeModelContent(() => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(doSave, options.saveDebounce || 500); });
@@ -1286,38 +1298,38 @@ async function createMonacoEditor(containerOrId, options = {}) {
         setSize: (w, h) => { const el = innerHost || container; if (w) el.style.width = w; if (h) { try { if (h !== 'auto') autoFitEnabled = false; } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         } if (h === 'auto') { try { const lines = editor.getModel().getLineCount(); el.style.height = Math.max(80, Math.min(1200, lines * 18)) + 'px'; } catch (e) { el.style.height = '80px'; } } else el.style.height = h; } try { editor.layout(); } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         } },
         getWrapperElement: () => innerHost || container,
         focus: () => { try { editor.focus(); } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         } },
         _monacoEditor: editor,
         showFind: () => { try { editor.trigger('', 'editor.action.startFindReplaceAction'); } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         } },
         goToLine: (line) => { try { editor.setPosition({ lineNumber: parseInt(line) || 1, column: 1 }); editor.revealPositionInCenter({ lineNumber: parseInt(line) || 1, column: 1 }); editor.focus(); } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         } },
         selectRange: (sLine, sCol, eLine, eCol) => { try { editor.setSelection({ startLineNumber: sLine, startColumn: sCol, endLineNumber: eLine, endColumn: eCol }); editor.revealRangeInCenter({ startLineNumber: sLine, startColumn: sCol, endLineNumber: eLine, endColumn: eCol }); } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         } },
         saveToLocal: doSave,
@@ -1333,7 +1345,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
             } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
             try {
@@ -1344,20 +1356,20 @@ async function createMonacoEditor(containerOrId, options = {}) {
                     } catch (e) {
                         console.error(e);
                         if (UtilityEnabled("DebugMode")) {
-                            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                            DebugAlert(e);
                         }
                     }
                     try { editor.dispose(); } catch (e) {
                         console.error(e);
                         if (UtilityEnabled("DebugMode")) {
-                            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                            DebugAlert(e);
                         }
                     }
                 }
             } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
         }
@@ -1381,14 +1393,14 @@ async function createMonacoEditor(containerOrId, options = {}) {
                     try { div.setAttribute(a.name, a.value); } catch (e) {
                         console.error(e);
                         if (UtilityEnabled("DebugMode")) {
-                            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                            DebugAlert(e);
                         }
                     }
                 }
             } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
             div.classList.add('codemirror-shim-host');
@@ -1396,7 +1408,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
             try { if (container.style && container.style.cssText) div.style.cssText = container.style.cssText; } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
             container.parentNode.replaceChild(div, container);
@@ -1420,7 +1432,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
         let _lastSetSizeArgs = null;
@@ -1429,20 +1441,20 @@ async function createMonacoEditor(containerOrId, options = {}) {
             setValue: (v) => { container._cmValue = v; if (container._cmEditor) try { container._cmEditor.setValue(v); } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             } },
             setSize: (w, h) => { _lastSetSizeArgs = [w, h]; if (w) container.style.width = w; if (h) { if (h === 'auto') container.style.height = 'auto'; else container.style.height = h; } if (container._cmEditor) try { container._cmEditor.layout(); } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             } },
             getWrapperElement: () => container,
             focus: () => { if (container._cmEditor) try { container._cmEditor.focus(); } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             } },
             _monacoEditor: null
@@ -1463,7 +1475,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
                 try { const _l = container.querySelector('.monaco-loading'); if (_l) _l.remove(); } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
                 if (_lastSetSizeArgs) monacoAdapter.setSize(_lastSetSizeArgs[0], _lastSetSizeArgs[1]);
@@ -1491,7 +1503,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
         const wrapper = { ignoreWhitespace: !!options.ignoreWhitespace, _diffEditor: null, _originalModel: null, _modifiedModel: null };
@@ -1509,7 +1521,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
                         try { el.style.display = 'flex'; el.style.alignItems = 'center'; el.style.justifyContent = 'center'; } catch (e) {
                             console.error(e);
                             if (UtilityEnabled("DebugMode")) {
-                                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                DebugAlert(e);
                             }
                         }
                         const header = document.querySelector('nav') || document.querySelector('#navbar') || document.querySelector('.navbar') || document.querySelector('header');
@@ -1538,7 +1550,7 @@ async function createMonacoEditor(containerOrId, options = {}) {
                 try { const _l = el.querySelector('.monaco-loading'); if (_l) _l.remove(); } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
             } catch (e) { console.error(e); try { const _l = el.querySelector('.monaco-loading'); if (_l) _l.remove(); } catch (_) {} }
@@ -1560,19 +1572,19 @@ function _xmoj_disposeErrorMessageEditors() {
                     if (m && m.dispose) try { m.dispose(); } catch (e) {
                         console.error(e);
                         if (UtilityEnabled("DebugMode")) {
-                            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                            DebugAlert(e);
                         }
                     }
                 } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
                 try { if (ed && ed.dispose) ed.dispose(); } catch (e) {
                     console.error(e);
                     if (UtilityEnabled("DebugMode")) {
-                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                        DebugAlert(e);
                     }
                 }
             });
@@ -1581,7 +1593,7 @@ function _xmoj_disposeErrorMessageEditors() {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
     try {
@@ -1590,26 +1602,26 @@ function _xmoj_disposeErrorMessageEditors() {
             try { if (h._monacoEditor && h._monacoEditor.dispose) h._monacoEditor.dispose(); } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
             try { delete h._monacoEditor; } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
             try { h.removeAttribute('data-xmoj-error-editor'); } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
         });
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 }
@@ -1682,7 +1694,7 @@ let GetUsernameHTML = async (Element, Username, Simple = false, Href = "https://
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1700,7 +1712,7 @@ let SecondsToString = (InputSeconds) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 }
@@ -1716,7 +1728,7 @@ let StringToSeconds = (InputString) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 }
@@ -1743,7 +1755,7 @@ let SizeToStringSize = (Memory) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1765,7 +1777,7 @@ let CodeSizeToStringSize = (Memory) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1788,7 +1800,7 @@ let TimeToStringTime = (Time) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1805,7 +1817,7 @@ let TidyTable = (Table) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1818,7 +1830,7 @@ let UtilityEnabled = (Name) => {
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 };
@@ -1851,6 +1863,11 @@ let clearCredential = async () => {
         }
     }
 };
+// Backend auth. We swap the xmoj PHPSESSID for a token of our own once, so
+// requests don't hand the backend the user's cookie or make it check that
+// cookie against xmoj, which is slow. The token stands for the user, not
+// for the PHPSESSID, so it survives xmoj's daily logouts and our auto-login.
+// It lives in GM storage, which the page itself can't read.
 let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
     let completed = false;
     let Fail = (message) => {
@@ -1859,85 +1876,314 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
         if (ErrorCallBack) ErrorCallBack(message);
         else console.error("[XMOJ-Script] Request " + Action + ": " + message);
     };
-    try {
-        let Session = "";
-        let Temp = document.cookie.split(";");
-        for (let i = 0; i < Temp.length; i++) {
-            if (Temp[i].includes("PHPSESSID")) {
-                Session = Temp[i].split("=")[1];
-            }
-        }
-        if (Session === "") { //The cookie is httpOnly
-            GM.cookie.set({
-                name: 'PHPSESSID',
-                value: (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).substring(0, 28),
-                path: "/"
-            })
-                .then(() => {
-                    console.log('Reset PHPSESSID successfully.');
-                    location.reload(); //Refresh the page to auth with the new PHPSESSID
-                })
-                .catch((error) => {
-                    console.error(error);
-                });
-        }
-        let PostData = {
-            "Authentication": {
-                "SessionID": Session, "Username": CurrentUsername,
-            }, "Data": Data, "Version": GM_info.script.version, "DebugMode": UtilityEnabled("DebugMode")
-        };
-        let DataString = JSON.stringify(PostData);
-        if (UtilityEnabled("DebugMode")) {
-            console.log("Sent for", Action + ":", DataString);
-        }
-        GM_xmlhttpRequest({
-            method: "POST",
-            url: (UtilityEnabled("SuperDebug") ? "http://127.0.0.1:8787/" : "https://api.xmoj-script.uk/") + Action,
-            headers: {
-                "Content-Type": "application/json",
-                "Cache-Control": "no-cache",
-                "XMOJ-UserID": CurrentUsername,
-                "XMOJ-Script-Version": GM_info.script.version,
-                "DebugMode": UtilityEnabled("DebugMode")
-            },
-            data: DataString,
-            // Preserve the stashed general request limit and faster badge retries.
-            timeout: ErrorCallBack ? 15000 : 30000,
-            onerror: () => Fail("网络错误，请重试"),
-            ontimeout: () => Fail("请求超时，请重试"),
-            onabort: () => Fail("请求已取消，请重试"),
-            onload: (Response) => {
-                if (completed) return;
-                if (UtilityEnabled("DebugMode")) {
-                    console.log("Received for", Action + ":", Response.responseText);
-                }
-                if (ErrorCallBack && (Response.status < 200 || Response.status >= 300)) {
-                    Fail("请求失败（HTTP " + Response.status + "），请重试");
-                    return;
-                }
-                let result;
-                try {
-                    result = JSON.parse(Response.responseText);
-                } catch (Error) {
-                    console.log(Response.responseText);
-                    Fail("服务器响应异常，请重试");
-                    return;
-                }
-                completed = true;
-                try {
-                    if (CallBack) CallBack(result);
-                } catch (Error) {
-                    console.error(Error);
-                }
-            }
-        });
-    } catch (e) {
+    let Timeout = ErrorCallBack ? 15000 : 30000;
+    let InternalError = (e) => {
         Fail("请求失败，请重试");
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
+        }
+    };
+    let Send = (Authentication, Retried) => {
+        try {
+            PostAPI(Action, Authentication, Data, Timeout, !!ErrorCallBack, (result) => OnResult(result, Authentication, Retried), Fail);
+        } catch (e) {
+            InternalError(e);
+        }
+    };
+    let OnResult = (result, Authentication, Retried) => {
+        if (completed) return;
+        // A body like `null` is the caller's to report, so only look inside
+        // real results.
+        // A backend rolled back to before tokens rejects the field outright.
+        // Use the old auth for the rest of this page load; the token is kept
+        // for when the new backend is back.
+        if (result && !result.Success && result.Message === "参数Token未知" && Authentication.Token && !Retried.Legacy) {
+            BackendLegacyAuth = true;
+            Send(LegacyAuthentication(), {Token: true, Session: true, Legacy: true});
+            return;
+        }
+        if (result && !result.Success && result.Data) {
+            // The backend forgot the token (expired, or logged out elsewhere).
+            if (result.Data.TokenInvalid && !Retried.Token) {
+                StoreBackendToken("");
+                GetBackendToken().then((Token) => Send(Token !== "" ? {"Token": Token} : LegacyAuthentication(), {...Retried, Token: true}), Fail);
+                return;
+            }
+            // This request has to read xmoj as us, so it needs the cookie
+            // after all. Only these requests ever get it.
+            if (result.Data.SessionRequired && !Retried.Session) {
+                let Session = GetPHPSESSIDOrReset();
+                if (Session === "") {
+                    Fail("无法读取登录状态，请刷新页面");
+                    return;
+                }
+                Send({"Token": Authentication.Token, "SessionID": Session}, {...Retried, Session: true});
+                return;
+            }
+        }
+        completed = true;
+        try {
+            if (CallBack) CallBack(result);
+        } catch (Error) {
+            console.error(Error);
+        }
+    };
+    try {
+        if (UnauthenticatedActions.includes(Action)) {
+            Send({}, {Token: true, Session: true});
+            return;
+        }
+        // Usually we already have a token; send right away rather than
+        // after a promise tick.
+        let Token = BackendLegacyAuth ? "" : GetStoredBackendToken();
+        if (Token !== "") {
+            Send({"Token": Token}, {});
+            return;
+        }
+        GetBackendToken().then((Token) => Send(Token !== "" ? {"Token": Token} : LegacyAuthentication(), {}), Fail);
+    } catch (e) {
+        InternalError(e);
+    }
+};
+// These are answered before the backend looks at Authentication, and are
+// needed on pages where the user isn't logged in.
+const UnauthenticatedActions = ["GetNotice", "GetAddOnScript"];
+let BackendTokenRequest = null;
+// Set when the backend predates tokens (no Login endpoint): this page load
+// then authenticates the old way, as that backend expects.
+let BackendLegacyAuth = false;
+// A failed exchange is remembered briefly, so a page full of requests
+// doesn't send the PHPSESSID once per request while xmoj is struggling.
+let BackendTokenFailure = null;
+const BackendTokenRetryDelay = 30000;
+// Set once logout begins. From then on no new exchange starts, and a token
+// that still arrives (from a Login or the socket already under way) is
+// revoked instead of stored.
+let BackendLoggingOut = false;
+// Debug logs get copied into chats and issues; keep credentials out of them.
+// On by default; developers who need the raw values can turn RedactLogs off.
+let RedactCredentials = (Text) => !UtilityEnabled("RedactLogs") ? String(Text) : String(Text).replace(/("(?:Token|SessionID|token)":")[^"]*"/g, '$1<redacted>"');
+let AcceptIssuedToken = (Token) => {
+    if (BackendLoggingOut) {
+        PostAPI("Logout", {"Token": Token}, {}, 2000, false, () => {}, () => {});
+        return false;
+    }
+    StoreBackendToken(Token);
+    return true;
+};
+let GetPHPSESSID = () => {
+    let Session = "";
+    let Temp = document.cookie.split(";");
+    for (let i = 0; i < Temp.length; i++) {
+        if (Temp[i].includes("PHPSESSID")) {
+            Session = Temp[i].split("=")[1];
+            break;
         }
     }
+    return Session;
+};
+let GetPHPSESSIDOrReset = () => {
+    let Session = GetPHPSESSID();
+    if (Session === "") { //The cookie is httpOnly
+        GM.cookie.set({
+            name: 'PHPSESSID',
+            value: (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).substring(0, 28),
+            path: "/"
+        })
+            .then(() => {
+                console.log('Reset PHPSESSID successfully.');
+                location.reload(); //Refresh the page to auth with the new PHPSESSID
+            })
+            .catch((error) => {
+                console.error(error);
+            });
+    }
+    return Session;
+};
+let GetStoredBackendToken = () => {
+    let Stored = GM_getValue("BackendToken", null);
+    if (Stored && Stored.Token && CurrentUsername && Stored.Username === CurrentUsername) {
+        return Stored.Token;
+    }
+    return "";
+};
+let StoreBackendToken = (Token) => {
+    GM_setValue("BackendToken", Token ? {"Token": Token, "Username": CurrentUsername} : null);
+};
+// The one place requests reach the backend. OnResult gets the parsed JSON,
+// OnFail a message for the user.
+let PostAPI = (Action, Authentication, Data, Timeout, StrictStatus, OnResult, OnFail) => {
+    let DataString = JSON.stringify({
+        "Authentication": Authentication, "Data": Data, "Version": GM_info.script.version, "DebugMode": UtilityEnabled("DebugMode")
+    });
+    if (UtilityEnabled("DebugMode")) {
+        console.log("Sent for", Action + ":", RedactCredentials(DataString));
+    }
+    GM_xmlhttpRequest({
+        method: "POST",
+        url: (UtilityEnabled("SuperDebug") ? "http://127.0.0.1:8787/" : "https://api.xmoj-script.uk/") + Action,
+        headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache",
+            "XMOJ-UserID": CurrentUsername,
+            "XMOJ-Script-Version": GM_info.script.version,
+            "DebugMode": UtilityEnabled("DebugMode")
+        },
+        data: DataString,
+        timeout: Timeout,
+        onerror: () => OnFail("网络错误，请重试"),
+        ontimeout: () => OnFail("请求超时，请重试"),
+        onabort: () => OnFail("请求已取消，请重试"),
+        onload: (Response) => {
+            if (UtilityEnabled("DebugMode")) {
+                console.log("Received for", Action + ":", RedactCredentials(Response.responseText));
+            }
+            if (StrictStatus && (Response.status < 200 || Response.status >= 300)) {
+                OnFail("请求失败（HTTP " + Response.status + "），请重试");
+                return;
+            }
+            let result;
+            try {
+                result = JSON.parse(Response.responseText);
+            } catch (Error) {
+                console.log(Response.responseText);
+                OnFail("服务器响应异常，请重试");
+                return;
+            }
+            OnResult(result);
+        }
+    });
+};
+let ExchangeBackendToken = () => {
+    return new Promise((resolve, reject) => {
+        if (!CurrentUsername) {
+            reject("用户未登录");
+            return;
+        }
+        let Session = GetPHPSESSIDOrReset();
+        if (Session === "") {
+            // The cookie is httpOnly; GetPHPSESSIDOrReset is already fixing
+            // that with a reload.
+            reject("无法读取登录状态，请刷新页面");
+            return;
+        }
+        PostAPI("Login", {"SessionID": Session, "Username": CurrentUsername}, {}, 15000, true, (Response) => {
+            if (Response && Response.Success && Response.Data && typeof Response.Data.Token === "string" && Response.Data.Token !== "") {
+                if (!AcceptIssuedToken(Response.Data.Token)) {
+                    reject("正在退出登录");
+                    return;
+                }
+                resolve(Response.Data.Token);
+            } else if (Response && Response.Message === "访问的页面不存在") {
+                BackendLegacyAuth = true;
+                resolve("");
+            } else {
+                reject(Response && Response.Message ? Response.Message : "服务器响应异常，请重试");
+            }
+        }, reject);
+    }).catch((Message) => {
+        BackendTokenFailure = {"Time": new Date().getTime(), "Message": Message};
+        throw Message;
+    });
+};
+// How to authenticate when we have no token: only against a backend that
+// has never heard of tokens.
+let LegacyAuthentication = () => {
+    return {"SessionID": GetPHPSESSIDOrReset(), "Username": CurrentUsername};
+};
+// Resolves to our token, exchanging the PHPSESSID for one if we have none.
+// Everyone waiting at once shares one exchange, including one the
+// notification socket is doing; if that one comes back empty, we fall
+// back to Login.
+// Resolves to "" when the backend predates tokens; callers then use
+// LegacyAuthentication.
+let GetBackendToken = () => {
+    if (BackendLegacyAuth) {
+        return Promise.resolve("");
+    }
+    let Token = GetStoredBackendToken();
+    if (Token !== "") {
+        return Promise.resolve(Token);
+    }
+    if (BackendLoggingOut) {
+        return Promise.reject("正在退出登录");
+    }
+    if (BackendTokenFailure && new Date().getTime() - BackendTokenFailure.Time < BackendTokenRetryDelay) {
+        return Promise.reject(BackendTokenFailure.Message);
+    }
+    if (BackendTokenRequest) {
+        return BackendTokenRequest.then((Token) => Token !== "" ? Token : GetBackendToken());
+    }
+    BackendTokenRequest = ExchangeBackendToken().finally(() => {
+        BackendTokenRequest = null;
+    });
+    return BackendTokenRequest;
+};
+// Revokes every token this user holds, on every device. Devices still logged
+// in to xmoj quietly exchange their PHPSESSID for a new one.
+let RevokeAllBackendTokens = (CallBack) => {
+    RequestAPI("LogoutAll", {}, (Response) => {
+        if (Response && Response.Success) {
+            StoreBackendToken("");
+        }
+        CallBack(Response || {"Success": false, "Message": "服务器响应异常，请重试"});
+    }, (Message) => CallBack({"Success": false, "Message": Message}));
+};
+// Forgets the token here and on the backend. Never trades the PHPSESSID for
+// a token just to throw it away.
+let RevokeBackendToken = (CallBack) => {
+    BackendLoggingOut = true;
+    let Done = false;
+    let Finish = () => {
+        if (Done) return;
+        Done = true;
+        CallBack();
+    };
+    // An exchange under way would store its token after we cleared storage.
+    // Give it a moment to land so it is revoked with the rest; anything later
+    // is caught by AcceptIssuedToken.
+    let Pending = BackendTokenRequest ? BackendTokenRequest.catch(() => {}) : Promise.resolve();
+    Promise.race([Pending, new Promise((resolve) => setTimeout(resolve, 3000))]).then(() => {
+        let Token = GetStoredBackendToken();
+        StoreBackendToken("");
+        if (Token === "") {
+            Finish();
+            return;
+        }
+        PostAPI("Logout", {"Token": Token}, {}, 2000, false, Finish, Finish);
+    });
+};
+// The site's own logout, the classic logout.php link or the /web app's
+// POST /api/logout, knows nothing of our token, which outlives xmoj
+// sessions on purpose. Revoke it on the way out.
+let InterceptNativeLogout = () => {
+    document.addEventListener("click", (Event) => {
+        let Link = Event.target && Event.target.closest ? Event.target.closest('a[href*="logout.php"]') : null;
+        if (!Link || GetStoredBackendToken() === "") return;
+        Event.preventDefault();
+        Event.stopImmediatePropagation();
+        RevokeBackendToken(() => {
+            location.href = Link.href;
+        });
+    }, true);
+    let PageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    let NativeFetch = PageWindow.fetch;
+    if (typeof NativeFetch !== "function") return;
+    PageWindow.fetch = function (Resource, Options) {
+        let Target = typeof Resource === "string" || Resource instanceof URL ? String(Resource) : (Resource && Resource.url) || "";
+        let Method = String((Options && Options.method) || (Resource && Resource.method) || "GET").toUpperCase();
+        let Arguments = arguments;
+        let IsLogout = false;
+        try {
+            IsLogout = Method === "POST" && new URL(Target, location.href).pathname === "/api/logout";
+        } catch (e) {
+        }
+        if (IsLogout && GetStoredBackendToken() !== "") {
+            return new Promise((resolve) => RevokeBackendToken(resolve)).then(() => NativeFetch.apply(this, Arguments));
+        }
+        return NativeFetch.apply(this, Arguments);
+    };
 };
 let SyncSettingsToCloud = (CallBack) => {
     if (!CurrentUsername) {
@@ -1951,7 +2197,8 @@ let SyncSettingsToCloud = (CallBack) => {
     let Settings = {};
     for (let i = 0; i < localStorage.length; i++) {
         let key = localStorage.key(i);
-        if (key && key.startsWith("UserScript-Setting-")) {
+        // SuperDebug only makes sense on the device running the local backend.
+        if (key && key.startsWith("UserScript-Setting-") && key !== "UserScript-Setting-SuperDebug") {
             Settings[key.replace("UserScript-Setting-", "")] = localStorage.getItem(key);
         }
     }
@@ -1978,6 +2225,7 @@ let PeriodicCloudSync = () => {
             if (Object.keys(cloudSettings).length > 0) {
                 let themeChanged = false;
                 for (let key in cloudSettings) {
+                    if (key === "SuperDebug") continue;
                     const rawValue = String(cloudSettings[key]);
                     const localKey = "UserScript-Setting-" + key;
                     if (localStorage.getItem(localKey) !== rawValue) {
@@ -1999,17 +2247,7 @@ let NotificationSocketReconnectDelay = 1000;
 let NotificationSocketPingInterval = null;
 let NotificationSocketReconnectTimer = null;
 
-function GetPHPSESSID() {
-    let Session = "";
-    let Temp = document.cookie.split(";");
-    for (let i = 0; i < Temp.length; i++) {
-        if (Temp[i].includes("PHPSESSID")) {
-            Session = Temp[i].split("=")[1];
-            break;
-        }
-    }
-    return Session;
-}
+let NotificationSocketTokenFailures = 0;
 
 function ConnectNotificationSocket() {
     try {
@@ -2019,23 +2257,46 @@ function ConnectNotificationSocket() {
             NotificationSocketReconnectTimer = null;
         }
 
-        let Session = GetPHPSESSID();
-        if (Session === "") {
-            if (UtilityEnabled("DebugMode")) {
-                console.log("WebSocket: PHPSESSID not available, skipping connection");
-            }
+        let Token = BackendLegacyAuth ? "" : GetStoredBackendToken();
+        if (Token === "" && BackendTokenRequest) {
+            // Someone is already getting us a token; connect with it instead of
+            // minting a second one.
+            BackendTokenRequest.then(() => ConnectNotificationSocket(), () => ConnectNotificationSocket());
             return;
         }
-
-        let wsUrl = (UtilityEnabled("SuperDebug") ? "ws://127.0.0.1:8787" : "wss://api.xmoj-script.uk") + "/ws/notifications?SessionID=" + Session;
-
-        if (UtilityEnabled("DebugMode")) {
-            console.log("WebSocket: Connecting to", wsUrl);
+        let wsUrl = (UtilityEnabled("SuperDebug") ? "ws://127.0.0.1:8787" : "wss://api.xmoj-script.uk") + "/ws/notifications?";
+        let ResolveMintedToken = null;
+        if (Token !== "") {
+            wsUrl += "Token=" + Token;
+        } else {
+            let Session = GetPHPSESSID();
+            if (Session === "") {
+                if (UtilityEnabled("DebugMode")) {
+                    console.log("WebSocket: PHPSESSID not available, skipping connection");
+                }
+                return;
+            }
+            // No token yet: the socket gets one for everyone. Requests made
+            // meanwhile wait for it rather than running their own Login.
+            wsUrl += "SessionID=" + Session + "&IssueToken=1";
+            BackendTokenRequest = new Promise((resolve) => {
+                ResolveMintedToken = resolve;
+                setTimeout(() => resolve(""), 15000);
+            }).finally(() => {
+                BackendTokenRequest = null;
+            });
         }
 
+        if (UtilityEnabled("DebugMode")) {
+            console.log("WebSocket: Connecting", Token !== "" ? "with token" : "with PHPSESSID");
+        }
+
+        let Opened = false;
         NotificationSocket = new WebSocket(wsUrl);
 
         NotificationSocket.onopen = () => {
+            Opened = true;
+            NotificationSocketTokenFailures = 0;
             if (UtilityEnabled("DebugMode")) {
                 console.log("WebSocket: Connected successfully");
             }
@@ -2059,7 +2320,12 @@ function ConnectNotificationSocket() {
         };
 
         NotificationSocket.onmessage = (event) => {
-            HandleNotificationMessage(event);
+            let notification = HandleNotificationMessage(event);
+            // An older backend sends no token; resolve anyway so nobody waits
+            // out the timeout before falling back to Login.
+            if (ResolveMintedToken && notification && notification.type === 'connected') {
+                ResolveMintedToken(notification.token || "");
+            }
         };
 
         NotificationSocket.onerror = (error) => {
@@ -2074,6 +2340,24 @@ function ConnectNotificationSocket() {
             }
             if (NotificationSocketPingInterval) {
                 clearInterval(NotificationSocketPingInterval);
+            }
+            // 4001: the user logged out everywhere and this token is gone.
+            // Reconnecting proves the xmoj session again for a new one.
+            if (event.code === 4001 && Token !== "" && GetStoredBackendToken() === Token) {
+                StoreBackendToken("");
+            }
+            // Closed before handing over a token; whoever is waiting falls
+            // back to Login. A no-op if the token already arrived.
+            if (ResolveMintedToken) {
+                ResolveMintedToken("");
+            }
+            // A browser can't tell a refused token from being offline, so after
+            // a few failed handshakes ask the backend over HTTP. Only a
+            // TokenInvalid answer drops the token (RequestAPI does that and
+            // gets a new one); a network error leaves it alone.
+            if (Token !== "" && !Opened && ++NotificationSocketTokenFailures >= 3) {
+                NotificationSocketTokenFailures = 0;
+                RequestAPI("SendData", {});
             }
             ReconnectNotificationSocket();
         };
@@ -2101,12 +2385,15 @@ function HandleNotificationMessage(event) {
         const notification = JSON.parse(event.data);
 
         if (UtilityEnabled("DebugMode")) {
-            console.log("WebSocket: Received message", notification);
+            console.log("WebSocket: Received message", RedactCredentials(event.data));
         }
 
         if (notification.type === 'connected') {
             if (UtilityEnabled("DebugMode")) {
                 console.log("WebSocket: Server confirmed connection at timestamp", notification.timestamp);
+            }
+            if (notification.token) {
+                AcceptIssuedToken(notification.token);
             }
         } else if (notification.type === 'bbs_mention') {
             if (UtilityEnabled("BBSPopup")) {
@@ -2121,8 +2408,10 @@ function HandleNotificationMessage(event) {
                 console.log("WebSocket: Received pong");
             }
         }
+        return notification;
     } catch (e) {
         console.error("WebSocket: Failed to handle message", e);
+        return null;
     }
 }
 
@@ -2666,7 +2955,11 @@ function InitializeUserProfile(isAdmin = false) {
 
     // Move the original statistics nodes so their links and handlers survive.
     table.insertAdjacentElement("beforebegin", profile);
-    for (let link of table.caption?.querySelectorAll("a") || []) info.appendChild(link);
+    for (let link of table.caption?.querySelectorAll("a") || []) {
+        // There is no point in messaging yourself.
+        if (userID == CurrentUsername && link.getAttribute("href")?.includes("mail.php")) continue;
+        info.appendChild(link);
+    }
     table.caption?.remove();
     let solvedCell = [...table.querySelectorAll("td[rowspan]")].find(cell =>
         cell.querySelector('a[href*="problem.php"]') || [...cell.querySelectorAll("script")].some(script => /\bfunction\s+p\s*\(/.test(script.textContent)));
@@ -2836,6 +3129,24 @@ function InitializeAccountBadgeEditor() {
     });
 }
 
+function LogOut() {
+    clearCredential();
+    RevokeBackendToken(() => {
+        location.href = "https://www.xmoj.tech/logout.php";
+    });
+    GM.cookie.set({
+        name: 'PHPSESSID',
+        value: (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).substring(0, 28),
+        path: "/"
+    })
+        .then(() => {
+            console.log('Reset PHPSESSID successfully.');
+        })
+        .catch((error) => {
+            console.error(error);
+        }); //We can no longer rely of the server to set the cookie for us
+}
+
 // The ResetType user menu. Shared by the legacy navbar and the /web app so both
 // menus offer the same entries and animate the same way.
 function CreateUserMenuItems() {
@@ -2845,20 +3156,25 @@ function CreateUserMenuItems() {
         ["短消息", () => { location.href = "https://www.xmoj.tech/mail.php"; }],
         ["插件设置", () => { location.href = "https://www.xmoj.tech/index.php?ByUserScript=1"; }],
         ["插件更新日志", () => { location.href = "https://www.xmoj.tech/modify_user_info.php?ByUserScript=1"; }],
-        ["注销", () => {
-            clearCredential();
-            GM.cookie.set({
-                name: 'PHPSESSID',
-                value: (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).substring(0, 28),
-                path: "/"
-            })
-                .then(() => {
-                    console.log('Reset PHPSESSID successfully.');
-                })
-                .catch((error) => {
-                    console.error(error);
-                }); //We can no longer rely of the server to set the cookie for us
-            location.href = "https://www.xmoj.tech/logout.php";
+        ["注销", LogOut],
+        ["注销所有设备", () => {
+            // Spell out the limits: this ends plugin sessions, not XMOJ ones,
+            // so anyone who still has the password can simply log back in.
+            if (!confirm("如果你怀疑账号被他人使用，请先修改 XMOJ 密码（菜单中的「修改帐号」），再使用此功能。否则对方仍可用你的密码重新登录，并重新获得插件的访问权限。\n\n" +
+                "注销所有设备会：\n" +
+                "· 使你在所有设备上的插件登录凭证失效\n" +
+                "· 断开所有设备的插件实时通知\n" +
+                "· 退出当前设备的登录\n\n" +
+                "注销所有设备不会：\n" +
+                "· 让其他设备退出 XMOJ 本身。仍登录着 XMOJ 的设备会自动重新获得插件凭证，可以继续使用\n\n" +
+                "确定要注销所有设备吗？")) return;
+            RevokeAllBackendTokens((Response) => {
+                if (!Response.Success) {
+                    SmartAlert("注销所有设备失败：" + Response.Message);
+                    return;
+                }
+                LogOut();
+            });
         }]
     ];
     return Entries.map(([Text, Action]) => {
@@ -2949,6 +3265,11 @@ function ApplyContestWebTheme() {
         #app #rank td.well { color: ${dark ? "white" : "black"} !important; padding: 0.5rem; margin: 0; border: 0; border-radius: 0; }
         #app #rank tbody td:not(:nth-child(2)) a { color: inherit; text-decoration: none; border-bottom: 0 !important; }` + (get("MonochromeUI") ? `
         #app #rank thead th, #app #rank thead th a { background-color: black !important; color: white !important; }` : "") + `
+        /* The app's problem view spans the whole width, unlike the legacy page's centred
+           container, so the statement starts under the fixed problem switcher (#1072).
+           The jumbotron sits inside the view's unclassed root div, not directly in #app.
+           The width is set only on problem pages and is 0 while the switcher is hidden. */
+        #app .jumbotron { margin-left: var(--xmoj-problem-switcher-width, 0px); }
         #app .xmoj-problem-head h3 { font-size: 1rem; font-weight: inherit !important; font-family: inherit !important; margin: 0; }
         #app .xmoj-problem-actions .btn { margin: 0 5px; }
         #app .xmoj-problem-body pre { font-size: 1rem; padding: 0.3em 0.5em; margin: 0.5em 0; }
@@ -3162,6 +3483,20 @@ async function InitializeContestWebApp() {
         }
     }
 
+    // The legacy pages rewrite body.innerHTML, which would break Vue. Edit the text
+    // nodes instead; when Vue re-renders one, the observer brings us back here.
+    function ReplaceXM() {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode: node => node.parentElement.closest("script, style, textarea, pre, code, .monaco-editor") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+        });
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const text = ReplaceXMText(node.nodeValue);
+            if (text !== node.nodeValue) node.nodeValue = text;
+        }
+        const title = ReplaceXMText(document.title);
+        if (title !== document.title) document.title = title;
+    }
+
     function ClearRoute() {
         controller?.abort();
         countdowns.clear();
@@ -3172,6 +3507,7 @@ async function InitializeContestWebApp() {
         editors = [];
         root.querySelectorAll(`[${owned}]:not([${owned}="settings"]):not([${owned}="discussion-nav"]):not([${owned}="toggler-icon"]):not([${owned}="user-menu"])`).forEach(node => node.remove());
         document.querySelectorAll(`[${owned}="problem-switcher"]`).forEach(node => node.remove());
+        root.style.removeProperty("--xmoj-problem-switcher-width");
         routeData = null;
     }
 
@@ -3454,6 +3790,13 @@ async function InitializeContestWebApp() {
                     }
                 });
                 document.body.appendChild(switcher);
+                // Watch the switcher itself, not the window: its width also changes when
+                // the button font finishes loading or a media query hides it.
+                const ReserveSwitcherSpace = () => root.style.setProperty("--xmoj-problem-switcher-width", switcher.offsetWidth + "px");
+                ReserveSwitcherSpace();
+                const switcherResize = new ResizeObserver(ReserveSwitcherSpace);
+                switcherResize.observe(switcher);
+                controller.signal.addEventListener("abort", () => switcherResize.disconnect(), {once: true});
             }
         }
     }
@@ -3536,7 +3879,10 @@ async function InitializeContestWebApp() {
                 }
             }
             UpdateCountdowns();
-        } finally { observer.observe(root, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style"]}); }
+        } finally {
+            if (UtilityEnabled("ReplaceXM")) ReplaceXM();
+            observer.observe(root, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style"]});
+        }
     }
 
     function ScheduleEnhance() {
@@ -3607,7 +3953,7 @@ class NavbarStyler {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
@@ -3656,7 +4002,7 @@ class NavbarStyler {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
@@ -3693,7 +4039,7 @@ class NavbarStyler {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
@@ -3732,7 +4078,7 @@ class NavbarStyler {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
@@ -3750,7 +4096,7 @@ class NavbarStyler {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
@@ -3794,16 +4140,42 @@ class NavbarStyler {
         } catch (e) {
             console.error(e);
             if (UtilityEnabled("DebugMode")) {
-                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                DebugAlert(e);
             }
         }
     }
 }
 
+// SuperDebug points the script at a local backend, so almost nothing works for anyone
+// who is not running one. Say so on every page, with a way out, so users who switched
+// it on by accident don't file bug reports about the breakage.
+let ShowSuperDebugBanner = () => {
+    if (!UtilityEnabled("SuperDebug")) return;
+    let Banner = document.createElement("div");
+    Banner.className = "alert alert-danger d-flex align-items-center justify-content-between gap-2 m-0 rounded-0";
+    Banner.role = "alert";
+    // Attached to <html> so legacy pages rewriting body.innerHTML can't remove it.
+    Banner.style.cssText = "position: fixed; left: 0; right: 0; bottom: 0; z-index: 2000;";
+    let Text = document.createElement("span");
+    Text.textContent = "本地调试模式已开启：脚本正在连接你这台电脑上的开发用服务器（127.0.0.1:8787），没有运行它时大部分功能将无法使用。这不是 bug，如果你不是开发者，请关闭它。";
+    let Close = document.createElement("button");
+    Close.type = "button";
+    Close.className = "btn btn-danger btn-sm flex-shrink-0";
+    Close.textContent = "关闭本地调试模式";
+    Close.addEventListener("click", () => {
+        localStorage.setItem("UserScript-Setting-SuperDebug", "false");
+        location.reload();
+    });
+    Banner.appendChild(Text);
+    Banner.appendChild(Close);
+    document.documentElement.appendChild(Banner);
+};
+
 // Wrapped in an async IIFE so that `await` is valid in Violentmonkey,
 // which executes userscripts as classic scripts (not ES modules).
 (async () => {
 if (GetContestWebRedirect()) return;
+InterceptNativeLogout();
 if (GetAccountSettingsRedirect()) return;
 if (document.readyState === "loading") {
     await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
@@ -3823,6 +4195,7 @@ if (_foucStyle) {
     setTimeout(RevealPage, 4000);
 }
 if (await EnsureChinesePage()) return;
+ShowSuperDebugBanner();
 if (IsContestWebApp()) {
     await InitializeContestWebApp();
     return;
@@ -3840,7 +4213,7 @@ if (UtilityEnabled("AutoLogin") && document.querySelector("body > a:nth-child(1)
 }
 
 SearchParams = new URLSearchParams(location.search);
-let ServerURL = (UtilityEnabled("DebugMode") ? "https://ghpages.xmoj-script.uk/" : "https://www.xmoj-script.uk")
+let ServerURL = (UtilityEnabled("DebugMode") ? "https://dev.xmoj-script.uk/" : "https://www.xmoj-script.uk")
 const profileElement = document.querySelector("#profile");
 if (profileElement === null) {
     RevealPage();
@@ -4374,6 +4747,10 @@ async function main() {
                                         CheckBox.checked = true;
                                     }
                                     CheckBox.addEventListener("change", () => {
+                                        if (Data[i].ID === "SuperDebug" && CheckBox.checked && prompt("本地调试模式会让脚本连接你这台电脑上的开发用服务器（127.0.0.1:8787），没有运行它时大部分功能将无法使用。\n这是给开发者用的，不是测试版（想体验测试版请开启“调试模式”）。\n\n确定要开启，请输入“我是开发者”：") !== "我是开发者") {
+                                            CheckBox.checked = false;
+                                            return;
+                                        }
                                         localStorage.setItem("UserScript-Setting-" + Data[i].ID, CheckBox.checked);
                                         // Don't sync when disabling CloudSync itself (it's already off)
                                         if (Data[i].ID !== "CloudSync" || CheckBox.checked) {
@@ -4464,7 +4841,9 @@ async function main() {
                         }, {
                             "ID": "CloudSync", "Type": "A", "Name": "将设置同步至云端（跨设备同步）"
                         }, {
-                            "ID": "DebugMode", "Type": "A", "Name": "调试模式（仅供开发者使用）"
+                            "ID": "DebugMode", "Type": "A", "Name": "调试模式（抢先体验测试版，并在出错时弹窗提示，欢迎开启帮我们找 bug）"
+                        }, {
+                            "ID": "RedactLogs", "Type": "A", "Name": "调试日志中隐藏登录凭证（分享日志前请保持开启）"
                         }, {
                             "ID": "SuperDebug", "Type": "A", "Name": "本地调试模式（仅供开发者使用) (未经授权的擅自开启将导致大部分功能不可用！)"
                         }]));
@@ -4491,6 +4870,7 @@ async function main() {
                         SyncButtonGroup.className = "d-flex gap-2";
                         let ApplyCloudSettings = (cloudSettings) => {
                             for (let key in cloudSettings) {
+                                if (key === "SuperDebug") continue;
                                 const rawValue = cloudSettings[key];
                                 localStorage.setItem("UserScript-Setting-" + key, String(rawValue));
                                 if (key === "Theme") {
@@ -5294,7 +5674,7 @@ async function main() {
                         } catch (e) {
                             console.error(e);
                             if (UtilityEnabled("DebugMode")) {
-                                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                DebugAlert(e);
                             }
                         }
                         if (!editorOptions.fitToViewport) CodeMirrorElement.setSize("100%", "550px");
@@ -5586,7 +5966,7 @@ async function main() {
                         try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                             console.error(e);
                             if (UtilityEnabled("DebugMode")) {
-                                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                DebugAlert(e);
                             }
                         }
                         ErrorMessage.innerText = "当前评测队列繁忙，请先填写上方的验证码。";
@@ -5605,7 +5985,7 @@ async function main() {
                         try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                             console.error(e);
                             if (UtilityEnabled("DebugMode")) {
-                                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                DebugAlert(e);
                             }
                         }
                         ErrorMessage.innerText = Message;
@@ -5717,7 +6097,7 @@ async function main() {
                                     try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                                         console.error(e);
                                         if (UtilityEnabled("DebugMode")) {
-                                            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                            DebugAlert(e);
                                         }
                                     }
                                     ErrorMessage.innerText = "验证码错误！请填写上方的验证码后重新提交。";
@@ -5767,7 +6147,7 @@ async function main() {
                                 try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                                     console.error(e);
                                     if (UtilityEnabled("DebugMode")) {
-                                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                        DebugAlert(e);
                                     }
                                 }
                                 ErrorMessage.innerText = "此题输入输出文件名为" + IOFilename + "，请检查是否填错";
@@ -5813,7 +6193,7 @@ async function main() {
                                         try { codeHost._monacoEditor = _tmpErrEditor; codeHost.setAttribute('data-xmoj-error-editor', '1'); } catch (e) {
                                             console.error(e);
                                             if (UtilityEnabled("DebugMode")) {
-                                                SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                                DebugAlert(e);
                                             }
                                         }
                                     } catch (e) {
@@ -5836,7 +6216,7 @@ async function main() {
                                 try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                                     console.error(e);
                                     if (UtilityEnabled("DebugMode")) {
-                                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                        DebugAlert(e);
                                     }
                                 }
                                 ErrorMessage.innerText = "请不要注释freopen语句";
@@ -5852,7 +6232,7 @@ async function main() {
                             try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                                 console.error(e);
                                 if (UtilityEnabled("DebugMode")) {
-                                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                    DebugAlert(e);
                                 }
                             }
                             ErrorMessage.innerText = "源代码为空";
@@ -5880,7 +6260,7 @@ async function main() {
                                 try { _xmoj_disposeErrorMessageEditors(); } catch (e) {
                                     console.error(e);
                                     if (UtilityEnabled("DebugMode")) {
-                                        SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                                        DebugAlert(e);
                                     }
                                 }
                                 ErrorMessage.innerText = "编译错误：\n" + Response.stderr.trim();
@@ -8196,7 +8576,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
     } catch (e) {
         console.error(e);
         if (UtilityEnabled("DebugMode")) {
-            SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+            DebugAlert(e);
         }
     }
 }
@@ -9037,7 +9417,7 @@ function InitializeImageEnlarger() {
             } catch (e) {
                 console.error(e);
                 if (UtilityEnabled("DebugMode")) {
-                    SmartAlert("XMOJ-Script internal error!\n\n" + e + "\n\n" + "If you see this message, please report it to the developer.\nDon't forget to include console logs and a way to reproduce the error!\n\nDon't want to see this message? Disable DebugMode.");
+                    DebugAlert(e);
                 }
             }
         }
