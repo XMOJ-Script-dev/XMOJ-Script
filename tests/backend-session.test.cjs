@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {webcrypto} = require('node:crypto');
+const {webcrypto, createHash} = require('node:crypto');
 
 const source = fs.readFileSync(path.join(__dirname, '../XMOJ.user.js'), 'utf8');
 const api = source.slice(source.indexOf('let RequestAPI = ('), source.indexOf('let SyncSettingsToCloud = ('));
@@ -23,6 +23,7 @@ function Page(storage = {}, settings = {}) {
     const log = (...args) => logs.push(args);
     const context = vm.createContext({
         URL, crypto: webcrypto, console: {log, error: log}, CurrentUsername: 'Viewer',
+        CryptoJS: {SHA256: value => createHash('sha256').update(value).digest('hex')},
         location: new URL('https://fixture.test/index.php'),
         document: {cookie: 'PHPSESSID=sample-session', addEventListener: (name, fn) => { click = fn; }},
         window: {fetch: async (url, options) => {
@@ -272,9 +273,10 @@ test('overlapping logouts publish different IDs and block an intervening login',
     const storage = {};
     const first = Page(storage), second = Page(storage), viewer = Page(storage);
     const write = second.context.GM_setValue;
+    const generationKey = first.run('AccountLogoutKey()');
     let firstID;
     second.context.GM_setValue = (key, value) => {
-        if (key === 'BackendTokenLogoutGeneration') {
+        if (key === generationKey) {
             first.classicLogout();
             firstID = storage[key];
             viewer.request();
@@ -282,7 +284,7 @@ test('overlapping logouts publish different IDs and block an intervening login',
         write(key, value);
     };
     second.classicLogout();
-    assert.notEqual(storage.BackendTokenLogoutGeneration, firstID);
+    assert.notEqual(storage[generationKey], firstID);
     assert.deepEqual(viewer.actions(), []);
     await flush();
     assert.equal(viewer.session(), null);
@@ -429,3 +431,22 @@ test('successful legacy LogoutAll clears only the credential that initiated it',
         assert.equal(page.session()?.Token, replaced ? 'replacement' : undefined);
     }
 });
+
+for (const pending of ['Login', 'GetUserInfo']) {
+    test('logout preserves another account’s pending ' + pending, async () => {
+        const storage = pending === 'Login' ? {} : {'BackendToken:other': record('existing', 'Other')};
+        const first = Page(storage), second = Page(storage);
+        second.context.CurrentUsername = 'Other';
+        second.run('RequestAPI("GetUserInfo", {}, () => { window.saved = true; }, failure)');
+        assert.deepEqual(second.actions(), [pending]);
+        await first.context.window.fetch('/api/logout', {method: 'POST'});
+        if (pending === 'Login') {
+            second.requests[0].reply(issued('other-token'));
+            await flush();
+        }
+        assert.equal(second.requests.at(-1).action, 'GetUserInfo');
+        second.requests.at(-1).reply({Success: true});
+        assert.equal(second.context.window.saved, true);
+        assert.deepEqual(second.failures, []);
+    });
+}

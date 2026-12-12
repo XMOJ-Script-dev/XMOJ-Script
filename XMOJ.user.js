@@ -2051,8 +2051,16 @@ function ClearBackendToken(token) {
 // An epoch invalidates work started before logout. A separate marker blocks
 // new work until the native request completes. Separate markers prevent two
 // overlapping logouts from releasing each other's guard.
+// Logout before account initialization clears all local sessions. Once we
+// know the account, invalidate only requests belonging to that user.
+function AccountLogoutKey() {
+    return CurrentUsername ? logoutGenerationKey + ":" + CryptoJS.SHA256(CurrentUsername).toString() : logoutGenerationKey;
+}
 function LogoutGeneration() {
-    return GM_getValue(logoutGenerationKey, "");
+    const globalId = GM_getValue(logoutGenerationKey, "");
+    if (!CurrentUsername) return globalId;
+    const key = AccountLogoutKey();
+    return globalId + ":" + key + ":" + GM_getValue(key, "");
 }
 function LogoutInProgress() {
     if (backendLoggingOut) return true;
@@ -2249,7 +2257,7 @@ let RevokeBackendToken = (callback) => {
     // Navigation-based logout has no completion callback. Bound the marker
     // in case the tab closes or never returns from the classic site.
     GM_setValue(marker, {username: CurrentUsername, expires: Date.now() + 60000});
-    GM_setValue(logoutGenerationKey, id);
+    GM_setValue(AccountLogoutKey(), id);
     if (notificationSocketReconnectTimer) {
         clearTimeout(notificationSocketReconnectTimer);
         notificationSocketReconnectTimer = null;
