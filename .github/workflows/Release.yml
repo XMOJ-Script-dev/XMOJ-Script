@@ -35,4 +35,6 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
+          # Promoting an existing prerelease can leave Latest on the prior stable tag.
+          make_latest: "true"
           files: XMOJ.user.js
