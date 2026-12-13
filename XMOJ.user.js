@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         XMOJ
-// @version      4.1.0
+// @version      4.1.1
 // @description  XMOJ增强脚本
 // @author       @XMOJ-Script-dev, @langningchen and the community
 // @namespace    https://github/langningchen
@@ -10,7 +10,7 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/codemirror.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/clike/clike.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/addon/merge/merge.min.js
-// @require      https://gitee.com/mirrors_google/diff-match-patch/raw/master/javascript/diff_match_patch_uncompressed.js
+// @require      https://cdnjs.cloudflare.com/ajax/libs/diff_match_patch/20121119/diff_match_patch.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.2/purify.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/marked/4.3.0/marked.min.js
@@ -22,6 +22,8 @@
 // @grant        unsafeWindow
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_listValues
+// @grant        GM_deleteValue
 // @grant        GM_cookie
 // @grant        GM_getResourceText
 // @homepage     https://www.xmoj-script.uk/
@@ -859,7 +861,10 @@ const DefaultOffSettings = ["DebugMode", "SuperDebug", "ReplaceXM"];
 // chunk file, so whichever chunk happens to be evaluated last clobbers the others and the
 // editor randomly fails to load (microsoft/monaco-editor#5015). 0.52.2 ships a single bundle
 // and is not affected. cdnjs has no fixed release newer than 0.53.0 yet.
-const MonacoCDN = "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs";
+const MonacoCDNs = [
+    "https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs",
+    "https://unpkg.com/monaco-editor@0.52.2/min/vs"
+];
 const AdminUserList = ["zhuchenrui2", "shanwenxiao", "chenlangning", "liushangchen", "admin"];
 
 // Pre-declared so that closures defined before the async init block can reference them
@@ -1099,44 +1104,33 @@ async function ensureMonaco() {
     return MonacoLoadPromise;
 }
 async function loadMonaco() {
-    const loaderUrl = MonacoCDN + '/loader.js';
-    if (typeof require === 'undefined' || typeof require.config === 'undefined') {
-        await new Promise((resolve, reject) => {
-            const s = document.createElement('script');
-            s.src = loaderUrl;
-            s.onload = () => {
-                try { require.config({ paths: { vs: MonacoCDN } }); } catch (e) {
-                    console.error(e);
-                    if (UtilityEnabled("DebugMode")) {
-                        DebugAlert(e);
-                    }
-                }
-                resolve();
+    const paths = [...MonacoCDNs];
+    while (typeof require === 'undefined' || typeof require.config !== 'function') {
+        if (!paths.length) throw new Error('Monaco loader unavailable');
+        const loaded = await new Promise(resolve => {
+            const script = document.createElement('script');
+            script.src = paths[0] + '/loader.js';
+            script.onload = () => resolve(typeof require !== 'undefined' && typeof require.config === 'function');
+            script.onerror = () => {
+                script.remove();
+                resolve(false);
             };
-            s.onerror = reject;
-            document.head.appendChild(s);
+            document.head.appendChild(script);
         });
-    } else {
-        try { require.config({ paths: { vs: MonacoCDN } }); } catch (e) {
-            console.error(e);
-            if (UtilityEnabled("DebugMode")) {
-                DebugAlert(e);
-            }
-        }
+        if (!loaded) paths.shift();
     }
+    // Monaco's AMD loader retries module paths in order. Drop a failed loader
+    // host so the stylesheet, C++ mode and worker use the working CDN too.
+    require.config({paths: {vs: paths}});
     await new Promise((resolve, reject) => {
-        let check = null;
-        const done = () => { if (check) clearInterval(check); clearTimeout(timeout); resolve(); };
-        const timeout = setTimeout(() => { if (check) clearInterval(check); reject(new Error('Monaco load timeout')); }, 30000);
-        try {
-            require(['vs/editor/editor.main'], function() { done(); });
-        } catch (e) {
-            check = setInterval(() => { if (typeof monaco !== 'undefined') done(); }, 50);
-            console.error(e);
-            if (UtilityEnabled("DebugMode")) {
-                DebugAlert(e);
-            }
-        }
+        const timeout = setTimeout(() => reject(new Error('Monaco load timeout')), 30000);
+        require(['vs/editor/editor.main'], () => {
+            clearTimeout(timeout);
+            resolve();
+        }, error => {
+            clearTimeout(timeout);
+            reject(error);
+        });
     });
 }
 
@@ -1869,6 +1863,10 @@ let clearCredential = async () => {
 // for the PHPSESSID, so it survives xmoj's daily logouts and our auto-login.
 // It lives in GM storage, which the page itself can't read.
 let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
+    const authenticated = !unauthenticatedActions.includes(Action);
+    const generation = authenticated ? LogoutGeneration() : null;
+    const originalToken = Action === "LogoutAll" ? GetStoredBackendToken() : "";
+    const cancelled = () => authenticated && (LogoutInProgress() || generation !== LogoutGeneration());
     let completed = false;
     let Fail = (message) => {
         if (completed) return;
@@ -1876,7 +1874,7 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
         if (ErrorCallBack) ErrorCallBack(message);
         else console.error("[XMOJ-Script] Request " + Action + ": " + message);
     };
-    let Timeout = ErrorCallBack ? 15000 : 30000;
+    const timeout = ErrorCallBack ? 15000 : 30000;
     let InternalError = (e) => {
         Fail("请求失败，请重试");
         console.error(e);
@@ -1885,28 +1883,38 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
         }
     };
     let Send = (Authentication, Retried) => {
+        // A queued request or a retry may resume after native logout started.
+        if (cancelled()) {
+            Fail("正在退出登录");
+            return;
+        }
         try {
-            PostAPI(Action, Authentication, Data, Timeout, !!ErrorCallBack, (result) => OnResult(result, Authentication, Retried), Fail);
+            PostAPI(Action, Authentication, Data, timeout, !!ErrorCallBack, (result) => OnResult(result, Authentication, Retried), Fail);
         } catch (e) {
             InternalError(e);
         }
     };
     let OnResult = (result, Authentication, Retried) => {
         if (completed) return;
+        // A logout can start (and even finish) while the transport is busy.
+        if (cancelled()) {
+            Fail("正在退出登录");
+            return;
+        }
         // A body like `null` is the caller's to report, so only look inside
         // real results.
         // A backend rolled back to before tokens rejects the field outright.
         // Use the old auth for the rest of this page load; the token is kept
         // for when the new backend is back.
         if (result && !result.Success && result.Message === "参数Token未知" && Authentication.Token && !Retried.Legacy) {
-            BackendLegacyAuth = true;
+            backendLegacyAuth = true;
             Send(LegacyAuthentication(), {Token: true, Session: true, Legacy: true});
             return;
         }
         if (result && !result.Success && result.Data) {
             // The backend forgot the token (expired, or logged out elsewhere).
             if (result.Data.TokenInvalid && !Retried.Token) {
-                StoreBackendToken("");
+                ClearBackendToken(Authentication.Token);
                 GetBackendToken().then((Token) => Send(Token !== "" ? {"Token": Token} : LegacyAuthentication(), {...Retried, Token: true}), Fail);
                 return;
             }
@@ -1922,6 +1930,11 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
                 return;
             }
         }
+        if (Action === "LogoutAll" && result && result.Success) {
+            // Legacy fallback authenticates with the cookie and loses the
+            // original token. Clear only that session, never a newer one.
+            ClearBackendToken(Authentication.Token || originalToken);
+        }
         completed = true;
         try {
             if (CallBack) CallBack(result);
@@ -1930,13 +1943,13 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
         }
     };
     try {
-        if (UnauthenticatedActions.includes(Action)) {
+        if (!authenticated) {
             Send({}, {Token: true, Session: true});
             return;
         }
         // Usually we already have a token; send right away rather than
         // after a promise tick.
-        let Token = BackendLegacyAuth ? "" : GetStoredBackendToken();
+        let Token = backendLegacyAuth ? "" : GetStoredBackendToken();
         if (Token !== "") {
             Send({"Token": Token}, {});
             return;
@@ -1948,30 +1961,20 @@ let RequestAPI = (Action, Data, CallBack, ErrorCallBack) => {
 };
 // These are answered before the backend looks at Authentication, and are
 // needed on pages where the user isn't logged in.
-const UnauthenticatedActions = ["GetNotice", "GetAddOnScript"];
-let BackendTokenRequest = null;
+const unauthenticatedActions = ["GetNotice", "GetAddOnScript"];
+let backendTokenRequest = null;
 // Set when the backend predates tokens (no Login endpoint): this page load
 // then authenticates the old way, as that backend expects.
-let BackendLegacyAuth = false;
+let backendLegacyAuth = false;
 // A failed exchange is remembered briefly, so a page full of requests
 // doesn't send the PHPSESSID once per request while xmoj is struggling.
-let BackendTokenFailure = null;
-const BackendTokenRetryDelay = 30000;
-// Set once logout begins. From then on no new exchange starts, and a token
-// that still arrives (from a Login or the socket already under way) is
-// revoked instead of stored.
-let BackendLoggingOut = false;
+let backendTokenFailure = null;
+const backendTokenRetryDelay = 30000;
+// Stop new exchanges during logout and revoke any Login response still in flight.
+let backendLoggingOut = false;
 // Debug logs get copied into chats and issues; keep credentials out of them.
 // On by default; developers who need the raw values can turn RedactLogs off.
-let RedactCredentials = (Text) => !UtilityEnabled("RedactLogs") ? String(Text) : String(Text).replace(/("(?:Token|SessionID|token)":")[^"]*"/g, '$1<redacted>"');
-let AcceptIssuedToken = (Token) => {
-    if (BackendLoggingOut) {
-        PostAPI("Logout", {"Token": Token}, {}, 2000, false, () => {}, () => {});
-        return false;
-    }
-    StoreBackendToken(Token);
-    return true;
-};
+let RedactCredentials = (Text) => !UtilityEnabled("RedactLogs") ? String(Text) : String(Text).replace(/("(?:Token|SessionID|token)"\s*:\s*")[^"]*"/g, '$1<redacted>"');
 let GetPHPSESSID = () => {
     let Session = "";
     let Temp = document.cookie.split(";");
@@ -2001,37 +2004,134 @@ let GetPHPSESSIDOrReset = () => {
     }
     return Session;
 };
-let GetStoredBackendToken = () => {
-    let Stored = GM_getValue("BackendToken", null);
-    if (Stored && Stored.Token && CurrentUsername && Stored.Username === CurrentUsername) {
-        return Stored.Token;
+// Keep the developer server's credentials separate, including across retries.
+const localBackend = UtilityEnabled("SuperDebug");
+const backendTokenKey = localBackend ? "LocalBackendToken" : "BackendToken";
+const sessionPrefix = backendTokenKey + ":";
+const pendingLogoutPrefix = backendTokenKey + "PendingLogout:";
+const logoutGenerationKey = backendTokenKey + "LogoutGeneration";
+const logoutMarkerPrefix = backendTokenKey + "LoggingOut:";
+
+// getRandomValues also works on the HTTP origins supported by the userscript.
+// Keep both tokens and usernames out of storage keys.
+function NewSessionId() {
+    return crypto.getRandomValues(new Uint32Array(4)).join("-");
+}
+
+// Each login has its own key. Tabs signed in as different users never
+// overwrite each other. The 4.1.0 key is read for upgrades, never reused.
+function BackendSessions(username) {
+    const keys = GM_listValues().filter(key => key.startsWith(sessionPrefix)).sort();
+    keys.push(backendTokenKey);
+    const sessions = [];
+    for (const key of keys) {
+        const stored = GM_getValue(key, null);
+        if (stored?.Token && (!username || stored.Username === username)) {
+            sessions.push({key, Token: stored.Token, Username: stored.Username});
+        }
     }
-    return "";
+    return sessions;
+}
+function ReadBackendSession() {
+    return BackendSessions(CurrentUsername)[0] || null;
+}
+let GetStoredBackendToken = () => {
+    const stored = ReadBackendSession();
+    if (!stored || !CurrentUsername || stored.Username !== CurrentUsername) return "";
+    backendTokenFailure = null;
+    return stored.Token;
 };
-let StoreBackendToken = (Token) => {
-    GM_setValue("BackendToken", Token ? {"Token": Token, "Username": CurrentUsername} : null);
-};
+function ClearBackendToken(token) {
+    if (!CurrentUsername || !token) return;
+    for (const stored of BackendSessions(CurrentUsername)) {
+        if (stored.Token === token) GM_deleteValue(stored.key);
+    }
+}
+
+// An epoch invalidates work started before logout. A separate marker blocks
+// new work until the native request completes. Separate markers prevent two
+// overlapping logouts from releasing each other's guard.
+// Logout before account initialization clears all local sessions. Once we
+// know the account, invalidate only requests belonging to that user.
+function AccountLogoutKey() {
+    return CurrentUsername ? logoutGenerationKey + ":" + CryptoJS.SHA256(CurrentUsername).toString() : logoutGenerationKey;
+}
+function LogoutGeneration() {
+    const globalId = GM_getValue(logoutGenerationKey, "");
+    if (!CurrentUsername) return globalId;
+    const key = AccountLogoutKey();
+    return globalId + ":" + key + ":" + GM_getValue(key, "");
+}
+function LogoutInProgress() {
+    if (backendLoggingOut) return true;
+    for (const key of GM_listValues()) {
+        if (!key.startsWith(logoutMarkerPrefix)) continue;
+        const marker = GM_getValue(key, null);
+        if (!marker || marker.expires <= Date.now()) {
+            GM_deleteValue(key);
+        } else if (!marker.username || marker.username === CurrentUsername) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// One key per revocation. A retry completing in one tab must never rewrite
+// the set of pending operations being added or removed by another tab.
+const revocations = new Map();
+function RetryPendingLogouts() {
+    for (const key of GM_listValues()) {
+        if (!key.startsWith(pendingLogoutPrefix)) continue;
+        const entry = GM_getValue(key, null);
+        if (!entry?.token || !(entry.expires > Date.now())) {
+            GM_deleteValue(key);
+            continue;
+        }
+        RevokeToken(entry.token, key);
+    }
+}
+function RevokeToken(token, pendingKey) {
+    if (revocations.has(token)) return revocations.get(token);
+    const key = pendingKey || pendingLogoutPrefix + NewSessionId();
+    if (!pendingKey) {
+        // Match the backend's 30-day inactivity lifetime. Pending credentials
+        // are only used for Logout, never to authenticate other requests.
+        const expires = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        GM_setValue(key, {token, expires});
+    }
+    const operation = new Promise((resolve) => {
+        PostAPI("Logout", {Token: token}, {}, 2000, true, response => {
+            if (response?.Success || response?.Data?.TokenInvalid) GM_deleteValue(key);
+            resolve();
+        }, resolve);
+    }).catch(() => {
+        // A synchronous transport failure also leaves the retry queued.
+    }).finally(() => revocations.delete(token));
+    revocations.set(token, operation);
+    return operation;
+}
+
 // The one place requests reach the backend. OnResult gets the parsed JSON,
 // OnFail a message for the user.
-let PostAPI = (Action, Authentication, Data, Timeout, StrictStatus, OnResult, OnFail) => {
-    let DataString = JSON.stringify({
+let PostAPI = (Action, Authentication, Data, timeout, StrictStatus, OnResult, OnFail) => {
+    let dataString = JSON.stringify({
         "Authentication": Authentication, "Data": Data, "Version": GM_info.script.version, "DebugMode": UtilityEnabled("DebugMode")
     });
     if (UtilityEnabled("DebugMode")) {
-        console.log("Sent for", Action + ":", RedactCredentials(DataString));
+        console.log("Sent for", Action + ":", RedactCredentials(dataString));
     }
     GM_xmlhttpRequest({
         method: "POST",
-        url: (UtilityEnabled("SuperDebug") ? "http://127.0.0.1:8787/" : "https://api.xmoj-script.uk/") + Action,
+        url: (localBackend ? "http://127.0.0.1:8787/" : "https://api.xmoj-script.uk/") + Action,
         headers: {
             "Content-Type": "application/json",
             "Cache-Control": "no-cache",
-            "XMOJ-UserID": CurrentUsername,
+            "XMOJ-UserID": CurrentUsername || "",
             "XMOJ-Script-Version": GM_info.script.version,
             "DebugMode": UtilityEnabled("DebugMode")
         },
-        data: DataString,
-        timeout: Timeout,
+        data: dataString,
+        timeout,
         onerror: () => OnFail("网络错误，请重试"),
         ontimeout: () => OnFail("请求超时，请重试"),
         onabort: () => OnFail("请求已取消，请重试"),
@@ -2047,7 +2147,6 @@ let PostAPI = (Action, Authentication, Data, Timeout, StrictStatus, OnResult, On
             try {
                 result = JSON.parse(Response.responseText);
             } catch (Error) {
-                console.log(Response.responseText);
                 OnFail("服务器响应异常，请重试");
                 return;
             }
@@ -2056,9 +2155,16 @@ let PostAPI = (Action, Authentication, Data, Timeout, StrictStatus, OnResult, On
     });
 };
 let ExchangeBackendToken = () => {
+    const username = CurrentUsername;
+    const legacy = GM_getValue(backendTokenKey, null);
+    const generation = LogoutGeneration();
     return new Promise((resolve, reject) => {
         if (!CurrentUsername) {
             reject("用户未登录");
+            return;
+        }
+        if (LogoutInProgress()) {
+            reject("正在退出登录");
             return;
         }
         let Session = GetPHPSESSIDOrReset();
@@ -2070,20 +2176,47 @@ let ExchangeBackendToken = () => {
         }
         PostAPI("Login", {"SessionID": Session, "Username": CurrentUsername}, {}, 15000, true, (Response) => {
             if (Response && Response.Success && Response.Data && typeof Response.Data.Token === "string" && Response.Data.Token !== "") {
-                if (!AcceptIssuedToken(Response.Data.Token)) {
-                    reject("正在退出登录");
+                const token = Response.Data.Token;
+                const changed = () => username !== CurrentUsername || LogoutInProgress() || generation !== LogoutGeneration();
+                if (changed()) {
+                    RevokeToken(token).then(() => reject("登录状态已变更"));
                     return;
                 }
-                resolve(Response.Data.Token);
+                const key = sessionPrefix + NewSessionId();
+                GM_setValue(key, {Token: token, Username: username});
+                if (changed()) {
+                    GM_deleteValue(key);
+                    RevokeToken(token).then(() => reject("登录状态已变更"));
+                    return;
+                }
+                // Retire the previous single-slot credential on upgrade.
+                if (legacy?.Token && legacy.Username !== username) {
+                    if (legacy.Token !== token) RevokeToken(legacy.Token);
+                    GM_deleteValue(backendTokenKey);
+                }
+                // If two tabs committed together, both choose the same key.
+                const [active, ...duplicates] = BackendSessions(username);
+                if (!active) {
+                    reject("登录状态已变更");
+                    return;
+                }
+                for (const duplicate of duplicates) {
+                    if (duplicate.Token !== active.Token) RevokeToken(duplicate.Token);
+                    GM_deleteValue(duplicate.key);
+                }
+                backendTokenFailure = null;
+                resolve(active.Token);
             } else if (Response && Response.Message === "访问的页面不存在") {
-                BackendLegacyAuth = true;
+                backendLegacyAuth = true;
                 resolve("");
             } else {
                 reject(Response && Response.Message ? Response.Message : "服务器响应异常，请重试");
             }
         }, reject);
     }).catch((Message) => {
-        BackendTokenFailure = {"Time": new Date().getTime(), "Message": Message};
+        if (generation === LogoutGeneration() && username === CurrentUsername && !LogoutInProgress()) {
+            backendTokenFailure = {Time: Date.now(), Message, username};
+        }
         throw Message;
     });
 };
@@ -2092,97 +2225,95 @@ let ExchangeBackendToken = () => {
 let LegacyAuthentication = () => {
     return {"SessionID": GetPHPSESSIDOrReset(), "Username": CurrentUsername};
 };
-// Resolves to our token, exchanging the PHPSESSID for one if we have none.
-// Everyone waiting at once shares one exchange, including one the
-// notification socket is doing; if that one comes back empty, we fall
-// back to Login.
-// Resolves to "" when the backend predates tokens; callers then use
-// LegacyAuthentication.
+// API calls and notifications share one Login. Older backends return an
+// empty token to select legacy authentication for the rest of this page.
 let GetBackendToken = () => {
-    if (BackendLegacyAuth) {
-        return Promise.resolve("");
+    if (LogoutInProgress()) return Promise.reject("正在退出登录");
+    if (backendLegacyAuth) return Promise.resolve("");
+    const token = GetStoredBackendToken();
+    if (token) return Promise.resolve(token);
+    if (backendTokenRequest) return backendTokenRequest;
+    if (backendTokenFailure && backendTokenFailure.username === CurrentUsername && Date.now() - backendTokenFailure.Time < backendTokenRetryDelay) {
+        return Promise.reject(backendTokenFailure.Message);
     }
-    let Token = GetStoredBackendToken();
-    if (Token !== "") {
-        return Promise.resolve(Token);
-    }
-    if (BackendLoggingOut) {
-        return Promise.reject("正在退出登录");
-    }
-    if (BackendTokenFailure && new Date().getTime() - BackendTokenFailure.Time < BackendTokenRetryDelay) {
-        return Promise.reject(BackendTokenFailure.Message);
-    }
-    if (BackendTokenRequest) {
-        return BackendTokenRequest.then((Token) => Token !== "" ? Token : GetBackendToken());
-    }
-    BackendTokenRequest = ExchangeBackendToken().finally(() => {
-        BackendTokenRequest = null;
+    backendTokenRequest = ExchangeBackendToken().finally(() => {
+        backendTokenRequest = null;
     });
-    return BackendTokenRequest;
+    return backendTokenRequest;
 };
 // Revokes every token this user holds, on every device. Devices still logged
 // in to xmoj quietly exchange their PHPSESSID for a new one.
 let RevokeAllBackendTokens = (CallBack) => {
     RequestAPI("LogoutAll", {}, (Response) => {
-        if (Response && Response.Success) {
-            StoreBackendToken("");
-        }
         CallBack(Response || {"Success": false, "Message": "服务器响应异常，请重试"});
     }, (Message) => CallBack({"Success": false, "Message": Message}));
 };
-// Forgets the token here and on the backend. Never trades the PHPSESSID for
-// a token just to throw it away.
-let RevokeBackendToken = (CallBack) => {
-    BackendLoggingOut = true;
-    let Done = false;
-    let Finish = () => {
-        if (Done) return;
-        Done = true;
-        CallBack();
-    };
-    // An exchange under way would store its token after we cleared storage.
-    // Give it a moment to land so it is revoked with the rest; anything later
-    // is caught by AcceptIssuedToken.
-    let Pending = BackendTokenRequest ? BackendTokenRequest.catch(() => {}) : Promise.resolve();
-    Promise.race([Pending, new Promise((resolve) => setTimeout(resolve, 3000))]).then(() => {
-        let Token = GetStoredBackendToken();
-        StoreBackendToken("");
-        if (Token === "") {
-            Finish();
-            return;
-        }
-        PostAPI("Logout", {"Token": Token}, {}, 2000, false, Finish, Finish);
-    });
+// The Login request has a bounded timeout. Let it settle so that even a
+// late response gets revoked before the native logout navigates away.
+let RevokeBackendToken = (callback) => {
+    backendLoggingOut = true;
+    const id = NewSessionId();
+    const marker = logoutMarkerPrefix + id;
+    // Navigation-based logout has no completion callback. Bound the marker
+    // in case the tab closes or never returns from the classic site.
+    GM_setValue(marker, {username: CurrentUsername, expires: Date.now() + 60000});
+    GM_setValue(AccountLogoutKey(), id);
+    if (notificationSocketReconnectTimer) {
+        clearTimeout(notificationSocketReconnectTimer);
+        notificationSocketReconnectTimer = null;
+    }
+    if (notificationSocket) notificationSocket.close();
+    for (const stored of BackendSessions(CurrentUsername)) {
+        RevokeToken(stored.Token);
+        GM_deleteValue(stored.key);
+    }
+    Promise.allSettled([backendTokenRequest, ...revocations.values()]).then(() => callback(marker));
 };
 // The site's own logout, the classic logout.php link or the /web app's
 // POST /api/logout, knows nothing of our token, which outlives xmoj
 // sessions on purpose. Revoke it on the way out.
 let InterceptNativeLogout = () => {
     document.addEventListener("click", (Event) => {
-        let Link = Event.target && Event.target.closest ? Event.target.closest('a[href*="logout.php"]') : null;
-        if (!Link || GetStoredBackendToken() === "") return;
+        const link = Event.target?.closest?.('a[href*="logout.php"]');
+        if (!link || link.origin !== location.origin || link.pathname !== "/logout.php") return;
         Event.preventDefault();
         Event.stopImmediatePropagation();
         RevokeBackendToken(() => {
-            location.href = Link.href;
+            location.href = link.href;
         });
     }, true);
-    let PageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-    let NativeFetch = PageWindow.fetch;
-    if (typeof NativeFetch !== "function") return;
-    PageWindow.fetch = function (Resource, Options) {
-        let Target = typeof Resource === "string" || Resource instanceof URL ? String(Resource) : (Resource && Resource.url) || "";
-        let Method = String((Options && Options.method) || (Resource && Resource.method) || "GET").toUpperCase();
-        let Arguments = arguments;
-        let IsLogout = false;
+    let pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    let nativeFetch = pageWindow.fetch;
+    if (typeof nativeFetch !== "function") return;
+    pageWindow.fetch = function (Resource, Options) {
+        let target = typeof Resource === "string" || Resource instanceof URL ? String(Resource) : (Resource && Resource.url) || "";
+        let method = String((Options && Options.method) || (Resource && Resource.method) || "GET").toUpperCase();
+        const args = arguments;
+        let isLogout = false;
         try {
-            IsLogout = Method === "POST" && new URL(Target, location.href).pathname === "/api/logout";
+            const url = new URL(target, location.href);
+            isLogout = method === "POST" && url.origin === location.origin && url.pathname === "/api/logout";
         } catch (e) {
         }
-        if (IsLogout && GetStoredBackendToken() !== "") {
-            return new Promise((resolve) => RevokeBackendToken(resolve)).then(() => NativeFetch.apply(this, Arguments));
+        if (isLogout) {
+            const reconnect = !!(notificationSocket || notificationSocketReconnectTimer);
+            return new Promise(resolve => RevokeBackendToken(resolve)).then(async marker => {
+                let succeeded = false;
+                try {
+                    const response = await nativeFetch.apply(this, args);
+                    succeeded = response.ok;
+                    return response;
+                } finally {
+                    GM_deleteValue(marker);
+                    if (!succeeded) {
+                        backendLoggingOut = false;
+                        backendTokenFailure = null;
+                        if (reconnect) ReconnectNotificationSocket();
+                    }
+                }
+            });
         }
-        return NativeFetch.apply(this, Arguments);
+        return nativeFetch.apply(this, args);
     };
 };
 let SyncSettingsToCloud = (CallBack) => {
@@ -2241,141 +2372,112 @@ let PeriodicCloudSync = () => {
 };
 
 // WebSocket Notification System
-let NotificationSocket = null;
-let NotificationSocketReconnectAttempts = 0;
-let NotificationSocketReconnectDelay = 1000;
-let NotificationSocketPingInterval = null;
-let NotificationSocketReconnectTimer = null;
+let notificationSocket = null;
+let notificationSocketReconnectAttempts = 0;
+let notificationSocketReconnectDelay = 1000;
+let notificationSocketPingInterval = null;
+let notificationSocketReconnectTimer = null;
 
-let NotificationSocketTokenFailures = 0;
+let notificationSocketTokenFailures = 0;
 
-function ConnectNotificationSocket() {
+async function ConnectNotificationSocket() {
+    if (LogoutInProgress() || !CurrentUsername) return;
     try {
-        // Clear any pending reconnection timer to prevent duplicate connections
-        if (NotificationSocketReconnectTimer) {
-            clearTimeout(NotificationSocketReconnectTimer);
-            NotificationSocketReconnectTimer = null;
+        if (notificationSocketReconnectTimer) {
+            clearTimeout(notificationSocketReconnectTimer);
+            notificationSocketReconnectTimer = null;
         }
-
-        let Token = BackendLegacyAuth ? "" : GetStoredBackendToken();
-        if (Token === "" && BackendTokenRequest) {
-            // Someone is already getting us a token; connect with it instead of
-            // minting a second one.
-            BackendTokenRequest.then(() => ConnectNotificationSocket(), () => ConnectNotificationSocket());
-            return;
-        }
-        let wsUrl = (UtilityEnabled("SuperDebug") ? "ws://127.0.0.1:8787" : "wss://api.xmoj-script.uk") + "/ws/notifications?";
-        let ResolveMintedToken = null;
-        if (Token !== "") {
-            wsUrl += "Token=" + Token;
+        // Only Login issues tokens. A slow socket cannot overwrite an HTTP
+        // session, and concurrent connects reuse the same pending exchange.
+        const token = await GetBackendToken();
+        if (LogoutInProgress() || (!backendLegacyAuth && token !== GetStoredBackendToken())) return;
+        if (notificationSocket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(notificationSocket.readyState)) return;
+        const endpoint = localBackend ? "ws://127.0.0.1:8787" : "wss://api.xmoj-script.uk";
+        const url = new URL("/ws/notifications", endpoint);
+        if (token) {
+            url.searchParams.set("Token", token);
         } else {
-            let Session = GetPHPSESSID();
-            if (Session === "") {
-                if (UtilityEnabled("DebugMode")) {
-                    console.log("WebSocket: PHPSESSID not available, skipping connection");
-                }
-                return;
-            }
-            // No token yet: the socket gets one for everyone. Requests made
-            // meanwhile wait for it rather than running their own Login.
-            wsUrl += "SessionID=" + Session + "&IssueToken=1";
-            BackendTokenRequest = new Promise((resolve) => {
-                ResolveMintedToken = resolve;
-                setTimeout(() => resolve(""), 15000);
-            }).finally(() => {
-                BackendTokenRequest = null;
-            });
+            const session = GetPHPSESSID();
+            if (!session) return;
+            url.searchParams.set("SessionID", session);
         }
 
-        if (UtilityEnabled("DebugMode")) {
-            console.log("WebSocket: Connecting", Token !== "" ? "with token" : "with PHPSESSID");
-        }
+        let opened = false;
+        const socket = new WebSocket(url.href);
+        notificationSocket = socket;
 
-        let Opened = false;
-        NotificationSocket = new WebSocket(wsUrl);
-
-        NotificationSocket.onopen = () => {
-            Opened = true;
-            NotificationSocketTokenFailures = 0;
+        socket.onopen = () => {
+            if (LogoutInProgress() || socket !== notificationSocket) return socket.close();
+            opened = true;
+            notificationSocketTokenFailures = 0;
             if (UtilityEnabled("DebugMode")) {
                 console.log("WebSocket: Connected successfully");
             }
-            NotificationSocketReconnectAttempts = 0;
-            NotificationSocketReconnectDelay = 1000;
+            notificationSocketReconnectAttempts = 0;
+            notificationSocketReconnectDelay = 1000;
 
             // Start ping keepalive
-            if (NotificationSocketPingInterval) {
-                clearInterval(NotificationSocketPingInterval);
+            if (notificationSocketPingInterval) {
+                clearInterval(notificationSocketPingInterval);
             }
-            NotificationSocketPingInterval = setInterval(() => {
-                if (NotificationSocket && NotificationSocket.readyState === WebSocket.OPEN) {
-                    NotificationSocket.send(JSON.stringify({ type: 'ping' }));
+            notificationSocketPingInterval = setInterval(() => {
+                if (notificationSocket && notificationSocket.readyState === WebSocket.OPEN) {
+                    notificationSocket.send(JSON.stringify({ type: 'ping' }));
                     if (UtilityEnabled("DebugMode")) {
                         console.log("WebSocket: Sent ping");
                     }
                 } else {
-                    clearInterval(NotificationSocketPingInterval);
+                    clearInterval(notificationSocketPingInterval);
                 }
             }, 30000);
         };
 
-        NotificationSocket.onmessage = (event) => {
-            let notification = HandleNotificationMessage(event);
-            // An older backend sends no token; resolve anyway so nobody waits
-            // out the timeout before falling back to Login.
-            if (ResolveMintedToken && notification && notification.type === 'connected') {
-                ResolveMintedToken(notification.token || "");
-            }
+        socket.onmessage = event => {
+            if (!LogoutInProgress() && socket === notificationSocket) HandleNotificationMessage(event);
+        };
+        // Error events and thrown exceptions may contain the full handshake URL.
+        socket.onerror = () => {
+            if (UtilityEnabled("DebugMode")) console.error("WebSocket: Connection error");
         };
 
-        NotificationSocket.onerror = (error) => {
+        socket.onclose = (event) => {
+            if (socket !== notificationSocket) return;
             if (UtilityEnabled("DebugMode")) {
-                console.error("WebSocket: Error", error);
+                console.log("WebSocket: Connection closed", event.code);
             }
-        };
-
-        NotificationSocket.onclose = (event) => {
-            if (UtilityEnabled("DebugMode")) {
-                console.log("WebSocket: Connection closed", event.code, event.reason);
-            }
-            if (NotificationSocketPingInterval) {
-                clearInterval(NotificationSocketPingInterval);
+            if (notificationSocketPingInterval) {
+                clearInterval(notificationSocketPingInterval);
             }
             // 4001: the user logged out everywhere and this token is gone.
             // Reconnecting proves the xmoj session again for a new one.
-            if (event.code === 4001 && Token !== "" && GetStoredBackendToken() === Token) {
-                StoreBackendToken("");
-            }
-            // Closed before handing over a token; whoever is waiting falls
-            // back to Login. A no-op if the token already arrived.
-            if (ResolveMintedToken) {
-                ResolveMintedToken("");
-            }
+            if (backendLoggingOut) return;
+            if (event.code === 4001) ClearBackendToken(token);
             // A browser can't tell a refused token from being offline, so after
             // a few failed handshakes ask the backend over HTTP. Only a
             // TokenInvalid answer drops the token (RequestAPI does that and
             // gets a new one); a network error leaves it alone.
-            if (Token !== "" && !Opened && ++NotificationSocketTokenFailures >= 3) {
-                NotificationSocketTokenFailures = 0;
+            if (token && !opened && ++notificationSocketTokenFailures >= 3) {
+                notificationSocketTokenFailures = 0;
                 RequestAPI("SendData", {});
             }
             ReconnectNotificationSocket();
         };
     } catch (e) {
-        console.error("WebSocket: Failed to connect", e);
+        if (UtilityEnabled("DebugMode")) console.error("WebSocket: Failed to connect");
         ReconnectNotificationSocket();
     }
 }
 
 function ReconnectNotificationSocket() {
-    const delay = Math.min(NotificationSocketReconnectDelay * Math.pow(2, NotificationSocketReconnectAttempts), 30000);
-    NotificationSocketReconnectAttempts++;
+    if (backendLoggingOut || notificationSocketReconnectTimer) return;
+    const delay = Math.min(notificationSocketReconnectDelay * Math.pow(2, notificationSocketReconnectAttempts), 30000);
+    notificationSocketReconnectAttempts++;
 
     if (UtilityEnabled("DebugMode")) {
-        console.log(`WebSocket: Reconnecting in ${delay}ms (attempt ${NotificationSocketReconnectAttempts})`);
+        console.log(`WebSocket: Reconnecting in ${delay}ms (attempt ${notificationSocketReconnectAttempts})`);
     }
 
-    NotificationSocketReconnectTimer = setTimeout(() => {
+    notificationSocketReconnectTimer = setTimeout(() => {
         ConnectNotificationSocket();
     }, delay);
 }
@@ -2392,9 +2494,6 @@ function HandleNotificationMessage(event) {
             if (UtilityEnabled("DebugMode")) {
                 console.log("WebSocket: Server confirmed connection at timestamp", notification.timestamp);
             }
-            if (notification.token) {
-                AcceptIssuedToken(notification.token);
-            }
         } else if (notification.type === 'bbs_mention') {
             if (UtilityEnabled("BBSPopup")) {
                 CreateAndShowBBSMentionToast(notification.data);
@@ -2410,7 +2509,7 @@ function HandleNotificationMessage(event) {
         }
         return notification;
     } catch (e) {
-        console.error("WebSocket: Failed to handle message", e);
+        console.error("WebSocket: Failed to handle message");
         return null;
     }
 }
@@ -4151,24 +4250,24 @@ class NavbarStyler {
 // it on by accident don't file bug reports about the breakage.
 let ShowSuperDebugBanner = () => {
     if (!UtilityEnabled("SuperDebug")) return;
-    let Banner = document.createElement("div");
-    Banner.className = "alert alert-danger d-flex align-items-center justify-content-between gap-2 m-0 rounded-0";
-    Banner.role = "alert";
+    let banner = document.createElement("div");
+    banner.className = "alert alert-danger d-flex align-items-center justify-content-between gap-2 m-0 rounded-0";
+    banner.role = "alert";
     // Attached to <html> so legacy pages rewriting body.innerHTML can't remove it.
-    Banner.style.cssText = "position: fixed; left: 0; right: 0; bottom: 0; z-index: 2000;";
-    let Text = document.createElement("span");
-    Text.textContent = "本地调试模式已开启：脚本正在连接你这台电脑上的开发用服务器（127.0.0.1:8787），没有运行它时大部分功能将无法使用。这不是 bug，如果你不是开发者，请关闭它。";
-    let Close = document.createElement("button");
-    Close.type = "button";
-    Close.className = "btn btn-danger btn-sm flex-shrink-0";
-    Close.textContent = "关闭本地调试模式";
-    Close.addEventListener("click", () => {
+    banner.style.cssText = "position: fixed; left: 0; right: 0; bottom: 0; z-index: 2000;";
+    let text = document.createElement("span");
+    text.textContent = "本地调试模式已开启：脚本正在连接你这台电脑上的开发用服务器（127.0.0.1:8787），没有运行它时大部分功能将无法使用。这不是 bug，如果你不是开发者，请关闭它。";
+    let close = document.createElement("button");
+    close.type = "button";
+    close.className = "btn btn-danger btn-sm flex-shrink-0";
+    close.textContent = "关闭本地调试模式";
+    close.addEventListener("click", () => {
         localStorage.setItem("UserScript-Setting-SuperDebug", "false");
         location.reload();
     });
-    Banner.appendChild(Text);
-    Banner.appendChild(Close);
-    document.documentElement.appendChild(Banner);
+    banner.appendChild(text);
+    banner.appendChild(close);
+    document.documentElement.appendChild(banner);
 };
 
 // Wrapped in an async IIFE so that `await` is valid in Violentmonkey,
@@ -4176,6 +4275,7 @@ let ShowSuperDebugBanner = () => {
 (async () => {
 if (GetContestWebRedirect()) return;
 InterceptNativeLogout();
+RetryPendingLogouts();
 if (GetAccountSettingsRedirect()) return;
 if (document.readyState === "loading") {
     await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
@@ -4213,7 +4313,7 @@ if (UtilityEnabled("AutoLogin") && document.querySelector("body > a:nth-child(1)
 }
 
 SearchParams = new URLSearchParams(location.search);
-let ServerURL = (UtilityEnabled("DebugMode") ? "https://dev.xmoj-script.uk/" : "https://www.xmoj-script.uk")
+let ServerURL = (UtilityEnabled("DebugMode") ? "https://dev.xmoj-script.uk/" : "https://www.xmoj-script.uk");
 const profileElement = document.querySelector("#profile");
 if (profileElement === null) {
     RevealPage();
@@ -4645,23 +4745,23 @@ async function main() {
 
                 // Fallback polling when WebSocket is not connected
                 addEventListener("focus", () => {
-                    if (!NotificationSocket || NotificationSocket.readyState !== WebSocket.OPEN) {
+                    if (!notificationSocket || notificationSocket.readyState !== WebSocket.OPEN) {
                         PollNotifications();
                     }
                 });
 
                 // Periodic fallback polling every 60 seconds when WebSocket is down
                 setInterval(() => {
-                    if (!NotificationSocket || NotificationSocket.readyState !== WebSocket.OPEN) {
+                    if (!notificationSocket || notificationSocket.readyState !== WebSocket.OPEN) {
                         PollNotifications();
                     }
                 }, 60000);
 
                 // Handle tab visibility changes - reconnect if connection dropped
                 document.addEventListener('visibilitychange', () => {
-                    if (!document.hidden && NotificationSocket &&
-                        NotificationSocket.readyState !== WebSocket.OPEN &&
-                        NotificationSocket.readyState !== WebSocket.CONNECTING) {
+                    if (!document.hidden && notificationSocket &&
+                        notificationSocket.readyState !== WebSocket.OPEN &&
+                        notificationSocket.readyState !== WebSocket.CONNECTING) {
                         ConnectNotificationSocket();
                     }
                 });

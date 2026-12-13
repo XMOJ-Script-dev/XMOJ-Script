@@ -49,7 +49,9 @@ test('account-page migration browser regressions', {timeout: 60000}, async t => 
             window.apiCalls = [];
             document.cookie = 'PHPSESSID=fixture; path=/';
             // A logged-in user already holds a backend token.
-            window.GM_getValue = () => ({Token: 'f'.repeat(64), Username: window.CurrentUsername});
+            window.CryptoJS = {SHA256: value => value};
+            window.GM_listValues = () => [];
+            window.GM_getValue = (key, fallback) => key === 'BackendToken' ? {Token: 'f'.repeat(64), Username: window.CurrentUsername} : fallback;
             window.GM_info = {script: {version: 'test'}};
             window.badgeFailureMode = options.badgeFailureMode;
             window.badgeLoadFailureMode = options.badgeLoadFailureMode;
@@ -373,7 +375,8 @@ test('ordinary API requests retain the stashed timeout and log failures once', (
         const context = vm.createContext({
             document: {cookie: 'PHPSESSID=fixture'}, CurrentUsername: 'Viewer',
             GM_info: {script: {version: 'test'}}, UtilityEnabled: () => false,
-            GM_getValue: () => ({Token: 'f'.repeat(64), Username: 'Viewer'}),
+            CryptoJS: {SHA256: value => value}, GM_listValues: () => [],
+            GM_getValue: (key, fallback) => key === 'BackendToken' ? {Token: 'f'.repeat(64), Username: 'Viewer'} : fallback,
             GM_xmlhttpRequest: options => { request = options; },
             console: {error: message => errors.push(message)},
             saveResponse: response => responses.push(response)
