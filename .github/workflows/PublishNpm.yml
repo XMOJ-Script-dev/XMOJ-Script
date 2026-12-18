@@ -1,0 +1,56 @@
+name: Publish to npm
+on:
+  push:
+    branches: [master, dev]
+    paths:
+      - XMOJ.user.js
+  workflow_dispatch:
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'XMOJ-Script-dev/XMOJ-Script' &&
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+    concurrency: npm-${{ github.ref }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - name: Check userscript, update history and package versions
+        id: version
+        run: node ./Update/GetVersion.js
+      - name: Publish with npm trusted publishing
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prerelease=$(jq -r --arg v "$VERSION" '.UpdateHistory[$v].Prerelease' Update.json)
+          case "$GITHUB_REF_NAME:$prerelease" in
+            master:false) tag=latest ;;
+            dev:true)
+              tag=next
+              # Keep dev builds out of stable semver ranges, even for the same base version.
+              VERSION="$VERSION-next"
+              npm version "$VERSION" --no-git-tag-version --ignore-scripts
+              ;;
+            dev:false)
+              echo "Waiting for $VERSION to reach master."
+              exit 0
+              ;;
+            *) echo "::error::Unexpected release channel for $VERSION on $GITHUB_REF_NAME"; exit 1 ;;
+          esac
+
+          versions=$(npm view xmoj-script versions --json)
+          if jq -e --arg v "$VERSION" 'index($v) != null' <<< "$versions" > /dev/null; then
+            echo "xmoj-script@$VERSION is already published."
+            exit 0
+          fi
+          npm publish --tag "$tag" --provenance --ignore-scripts
