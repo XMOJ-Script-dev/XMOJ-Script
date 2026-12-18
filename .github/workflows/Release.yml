@@ -19,7 +19,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 16
-          registry-url: https://registry.npmjs.org/
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
