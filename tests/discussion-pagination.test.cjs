@@ -1,0 +1,78 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {chromium} = require('playwright');
+
+const source = fs.readFileSync(path.join(__dirname, '../XMOJ.user.js'), 'utf8');
+const pager = source.match(/^function RenderDiscussionPagination\([\s\S]*?^}/m)[0];
+const discussion = source.match(/^( *)if \(UtilityEnabled\("Discussion"\)\) \{\s*Discussion\.classList\.add\("active"\);[\s\S]*?^\1}/m)[0];
+
+test('discussion pagination before and after the API responds', async t => {
+    const browser = await chromium.launch({executablePath: process.env.XMOJ_CHROMIUM || undefined});
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.route('**/*', route => route.request().isNavigationRequest()
+        ? route.fulfill({contentType: 'text/html', body: '<div><div></div></div><a id="Discussion"></a>'})
+        : route.abort());
+
+    async function load(route) {
+        await page.goto('https://www.xmoj.tech/discuss3/' + route);
+        await page.evaluate(() => {
+            window.SearchParams = new URLSearchParams(location.search);
+            window.unsafeWindow = window;
+            window.UtilityEnabled = () => true;
+            window.IsAdmin = false;
+            window.CurrentUsername = 'viewer';
+            window.Style = document.createElement('style');
+            window.escapeHTML = text => text;
+            window.GetRelativeTime = window.GetUsernameHTML = window.RenderMathJax = () => {};
+            window.RequestAPI = (action, data, callback) => {
+                if (action === 'GetPosts' || action === 'GetPost') {
+                    window.respond = PageCount => callback({Success: true, Data: {
+                        PageCount, Posts: [], Reply: [], Lock: {}, Title: 'Thread', ProblemID: 0
+                    }});
+                }
+            };
+        });
+        await page.addScriptTag({content: pager + '\n' + discussion});
+    }
+
+    const labels = () => page.locator('#DiscussPagination .page-link').allTextContents();
+    const input = page.locator('#DiscussionNav input');
+    for (const route of ['discuss.php?pid=123&bid=4', 'thread.php?tid=42']) {
+        await load(route);
+        assert.deepEqual(await labels(), ['«', '1', '2', '»']);
+        assert.equal(await page.locator('#DiscussPagination li:first-child.disabled a:not([href])').count(), 1);
+        await page.evaluate(() => respond(10));
+        assert.deepEqual(await labels(), ['«', '1', '2', '»']);
+        assert.equal(await page.locator('#DiscussPagination li:last-child a').getAttribute('href'), page.url() + '&page=10');
+        for (const value of ['', '0', '-1', '1.5', '11']) {
+            await input.fill(value);
+            assert.equal(await input.evaluate(el => el.checkValidity()), false);
+        }
+
+        const target = page.url() + '&page=7';
+        await input.fill('7');
+        if (route.startsWith('thread')) await input.press('Enter');
+        else await page.getByRole('button', {name: '跳转'}).click();
+        await page.waitForURL(target, {timeout: 3000});
+    }
+
+    await load('discuss.php?page=3');
+    assert.deepEqual(await labels(), ['«', '2', '3', '4', '»']);
+    await page.evaluate(() => respond(8));
+    await input.fill('5');
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event('focus'));
+        return respond(8);
+    });
+    assert.equal(await input.inputValue(), '5');
+    await page.evaluate(() => respond(3));
+    assert.deepEqual(await labels(), ['«', '2', '3', '»']);
+    assert.equal(await input.getAttribute('max'), '3');
+    await load('discuss.php?page=0');
+    await page.evaluate(() => respond(1));
+    assert.deepEqual(await labels(), ['«', '1', '»']);
+    assert.equal(await input.count(), 0);
+});

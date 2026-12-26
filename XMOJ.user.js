@@ -2682,6 +2682,64 @@ GM_registerMenuCommand("重置数据", () => {
     }
 });
 
+function RenderDiscussionPagination(PageURL, Page, PageCount) {
+    const Nav = document.getElementById("DiscussionNav");
+    // Keep the page input and focus intact during background refreshes.
+    if (Nav.dataset.pageCount === String(PageCount ?? "")) return;
+    Nav.dataset.pageCount = PageCount ?? "";
+    Nav.innerHTML = `<ul class="pagination mb-0" id="DiscussPagination"></ul>`;
+    const Pagination = Nav.firstElementChild;
+    const PageHref = Target => {
+        const Destination = new URL(PageURL);
+        Destination.searchParams.set("page", Target);
+        return Destination.href;
+    };
+    const AddPage = (Label, Target, Active = false) => {
+        const Item = document.createElement("li");
+        Item.className = "page-item";
+        const Link = document.createElement("a");
+        Link.className = "page-link";
+        Link.textContent = Label;
+        if (Target == null) {
+            Item.classList.add("disabled");
+            Link.setAttribute("aria-disabled", "true");
+        } else {
+            Link.href = PageHref(Target);
+        }
+        if (Active) {
+            Link.classList.add("active");
+            Link.setAttribute("aria-current", "page");
+        }
+        Item.appendChild(Link);
+        Pagination.appendChild(Item);
+    };
+
+    AddPage("«", Page > 1 ? 1 : null);
+    if (Page > 1) AddPage(Page - 1, Page - 1);
+    AddPage(Page, Page, true);
+    if (PageCount == null || Page < PageCount) {
+        AddPage(Page + 1, PageCount == null ? null : Page + 1);
+    }
+    AddPage("»", Page < PageCount ? PageCount : null);
+
+    if (PageCount > 1) {
+        const Jump = document.createElement("form");
+        Jump.className = "input-group w-auto";
+        Jump.innerHTML = `<input type="number" name="page" class="form-control" style="width: 5.5rem"
+            min="1" required placeholder="页码" aria-label="跳转到页码">
+            <span class="input-group-text"></span>
+            <button class="btn btn-outline-secondary" type="submit">跳转</button>`;
+        const Input = Jump.elements.namedItem("page");
+        Input.max = PageCount;
+        Jump.querySelector("span").textContent = "/ " + PageCount;
+        Jump.addEventListener("submit", Event => {
+            Event.preventDefault();
+            location.href = PageHref(Input.valueAsNumber);
+        });
+        Nav.appendChild(Jump);
+    }
+}
+
 // The contest problem switcher, fixed at the left edge, as on the old contest
 // problem pages. Labels come from each problem's URL, since the list order does not
 // have to follow the problem letters.
@@ -7892,22 +7950,20 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                 } else if (location.pathname.indexOf("/discuss3") != -1) {
                     if (UtilityEnabled("Discussion")) {
                         Discussion.classList.add("active");
+                        const RequestedPage = Number(SearchParams.get("page"));
+                        const Page = Number.isSafeInteger(RequestedPage) && RequestedPage > 0 ? RequestedPage : 1;
+                        const PageURL = new URL(location.pathname, "https://www.xmoj.tech");
+                        const DiscussionNavHTML = `<nav id="DiscussionNav" aria-label="讨论分页"
+                            class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3"></nav>`;
                         if (location.pathname == "/discuss3/discuss.php") {
                             document.title = "讨论列表";
                             let ProblemID = parseInt(SearchParams.get("pid"));
                             let BoardID = parseInt(SearchParams.get("bid"));
-                            let Page = Number(SearchParams.get("page")) || 1;
+                            if (!isNaN(ProblemID)) PageURL.searchParams.set("pid", ProblemID);
+                            if (!isNaN(BoardID)) PageURL.searchParams.set("bid", BoardID);
                             if (document.querySelector("body > div > div") != null) document.querySelector("body > div > div").innerHTML = `<h3>讨论列表${(isNaN(ProblemID) ? "" : ` - 题目` + ProblemID)}</h3>
                     <button id="NewPost" type="button" class="btn btn-primary">发布新讨论</button>
-                    <nav>
-                    <ul class="pagination justify-content-center" id="DiscussPagination">
-                    <li class="page-item"><a class="page-link" href="#"><span>&laquo;</span></a></li>
-                    <li class="page-item"><a class="page-link" href="#">${Page - 1}</a></li>
-                    <li class="page-item"><a class="page-link active" href="#">${Page}</a></li>
-                    <li class="page-item"><a class="page-link" href="#">${Page + 1}</a></li>
-                    <li class="page-item"><a class="page-link" href="#"><span>&raquo;</span></a></li>
-                    </ul>
-                    </nav>
+                    ${DiscussionNavHTML}
                     <div id="GotoBoard"></div>
                     <div id="ErrorElement" class="alert alert-danger" role="alert" style="display: none;"></div>
                     <table id="PostList" class="table table-hover">
@@ -7936,6 +7992,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                             });
                             const RefreshPostList = (Silent = true) => {
                                 if (!Silent) {
+                                    RenderDiscussionPagination(PageURL, Page);
                                     PostList.children[1].innerHTML = "";
                                     for (let i = 0; i < 10; i++) {
                                         let Row = document.createElement("tr");
@@ -7954,21 +8011,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                 }, async (ResponseData) => {
                                     if (ResponseData.Success == true) {
                                         ErrorElement.style.display = "none";
-                                        if (!Silent) {
-                                            DiscussPagination.children[0].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=1";
-                                            DiscussPagination.children[1].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + (Page - 1);
-                                            DiscussPagination.children[2].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + Page;
-                                            DiscussPagination.children[3].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + (Page + 1);
-                                            DiscussPagination.children[4].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + ResponseData.Data.PageCount;
-                                            if (Page <= 1) {
-                                                DiscussPagination.children[0].classList.add("disabled");
-                                                DiscussPagination.children[1].remove();
-                                            }
-                                            if (Page >= ResponseData.Data.PageCount) {
-                                                DiscussPagination.children[DiscussPagination.children.length - 1].classList.add("disabled");
-                                                DiscussPagination.children[DiscussPagination.children.length - 2].remove();
-                                            }
-                                        }
+                                        RenderDiscussionPagination(PageURL, Page, ResponseData.Data.PageCount);
                                         let Posts = ResponseData.Data.Posts;
                                         PostList.children[1].innerHTML = "";
                                         if (Posts.length == 0) {
@@ -8188,7 +8231,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                 location.href = "https://www.xmoj.tech/discuss3/discuss.php";
                             } else {
                                 let ThreadID = SearchParams.get("tid");
-                                let Page = Number(SearchParams.get("page")) || 1;
+                                PageURL.searchParams.set("tid", ThreadID);
                                 if (document.querySelector("body > div > div") != null) document.querySelector("body > div > div").innerHTML = `<h3 id="PostTitle"></h3>
                         <div class="row mb-3">
                             <span class="col-5 text-muted">作者：<div style="display: inline-block;" id="PostAuthor"></div></span>
@@ -8202,15 +8245,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                             </span>
                         </div>
                         <div id="PostReplies"></div>
-                        <nav>
-                            <ul class="pagination justify-content-center" id="DiscussPagination">
-                                <li class="page-item"><a class="page-link" href="#"><span>&laquo;</span></a></li>
-                                <li class="page-item"><a class="page-link" href="#">${(Page - 1)}</a></li>
-                                <li class="page-item"><a class="page-link active" href="#">${Page}</a></li>
-                                <li class="page-item"><a class="page-link" href="#">${(Page + 1)}</a></li>
-                                <li class="page-item"><a class="page-link" href="#"><span>&raquo;</span></a></li>
-                            </ul>
-                        </nav>
+                        ${DiscussionNavHTML}
                         <div>
                             <div class="container p-0 m-0">
                                 <div class="row">
@@ -8289,6 +8324,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                 });
                                 let RefreshReply = (Silent = true) => {
                                     if (!Silent) {
+                                        RenderDiscussionPagination(PageURL, Page);
                                         PostTitle.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
                                         PostAuthor.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
                                         PostTime.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
@@ -8315,20 +8351,8 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                         if (ResponseData.Success == true) {
                                             let OldScrollTop = document.documentElement.scrollTop;
                                             let LockButtons = !IsAdmin && ResponseData.Data.Lock.Locked;
+                                            RenderDiscussionPagination(PageURL, Page, ResponseData.Data.PageCount);
                                             if (!Silent) {
-                                                DiscussPagination.children[0].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=1";
-                                                DiscussPagination.children[1].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + (Page - 1);
-                                                DiscussPagination.children[2].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + Page;
-                                                DiscussPagination.children[3].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + (Page + 1);
-                                                DiscussPagination.children[4].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + ResponseData.Data.PageCount;
-                                                if (Page <= 1) {
-                                                    DiscussPagination.children[0].classList.add("disabled");
-                                                    DiscussPagination.children[1].remove();
-                                                }
-                                                if (Page >= ResponseData.Data.PageCount) {
-                                                    DiscussPagination.children[DiscussPagination.children.length - 1].classList.add("disabled");
-                                                    DiscussPagination.children[DiscussPagination.children.length - 2].remove();
-                                                }
                                                 if (IsAdmin || ResponseData.Data.UserID == CurrentUsername) {
                                                     Delete.style.display = "";
                                                 }
