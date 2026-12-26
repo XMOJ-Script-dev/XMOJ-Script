@@ -2682,62 +2682,72 @@ GM_registerMenuCommand("重置数据", () => {
     }
 });
 
-function RenderDiscussionPagination(PageURL, Page, PageCount) {
+function CreateDiscussionPagination(PageURL, Page) {
     const Nav = document.getElementById("DiscussionNav");
-    // Keep the page input and focus intact during background refreshes.
-    if (Nav.dataset.pageCount === String(PageCount ?? "")) return;
-    Nav.dataset.pageCount = PageCount ?? "";
-    Nav.innerHTML = `<ul class="pagination mb-0" id="DiscussPagination"></ul>`;
-    const Pagination = Nav.firstElementChild;
     const PageHref = Target => {
         const Destination = new URL(PageURL);
         Destination.searchParams.set("page", Target);
         return Destination.href;
     };
-    const AddPage = (Label, Target, Active = false) => {
+    const SetTarget = (Link, Target) => {
+        Link.parentElement.classList.toggle("disabled", Target == null);
+        if (Target == null) {
+            Link.removeAttribute("href");
+            Link.setAttribute("aria-disabled", "true");
+        } else {
+            Link.href = PageHref(Target);
+            Link.removeAttribute("aria-disabled");
+        }
+    };
+    const AddPage = (Label, Target) => {
         const Item = document.createElement("li");
         Item.className = "page-item";
         const Link = document.createElement("a");
         Link.className = "page-link";
         Link.textContent = Label;
-        if (Target == null) {
-            Item.classList.add("disabled");
-            Link.setAttribute("aria-disabled", "true");
-        } else {
-            Link.href = PageHref(Target);
-        }
-        if (Active) {
-            Link.classList.add("active");
-            Link.setAttribute("aria-current", "page");
-        }
         Item.appendChild(Link);
         Pagination.appendChild(Item);
+        SetTarget(Link, Target);
+        return Link;
     };
 
+    // Reserve both controls before the request finishes, including on wrapped rows.
+    Nav.innerHTML = `<ul class="pagination mb-0" id="DiscussPagination"></ul>
+        <form class="input-group flex-nowrap mb-0" style="width: 14rem; max-width: 100%">
+            <input type="number" name="page" class="form-control" min="1" required disabled
+                placeholder="页码" aria-label="跳转到页码">
+            <span class="input-group-text justify-content-center px-1" style="width: 5rem">/ …</span>
+            <button class="btn btn-outline-secondary" type="submit" disabled>跳转</button>
+        </form>`;
+    const Pagination = Nav.querySelector("ul");
     AddPage("«", Page > 1 ? 1 : null);
     if (Page > 1) AddPage(Page - 1, Page - 1);
-    AddPage(Page, Page, true);
-    if (PageCount == null || Page < PageCount) {
-        AddPage(Page + 1, PageCount == null ? null : Page + 1);
-    }
-    AddPage("»", Page < PageCount ? PageCount : null);
+    const Current = AddPage(Page, Page);
+    Current.classList.add("active");
+    Current.setAttribute("aria-current", "page");
+    const Next = AddPage("", null);
+    Next.innerHTML = `<span class="d-inline-block text-center" style="width: ${String(Page + 1).length}ch">${Page + 1}</span>`;
+    const Last = AddPage("»", null);
 
-    if (PageCount > 1) {
-        const Jump = document.createElement("form");
-        Jump.className = "input-group w-auto";
-        Jump.innerHTML = `<input type="number" name="page" class="form-control" style="width: 5.5rem"
-            min="1" required placeholder="页码" aria-label="跳转到页码">
-            <span class="input-group-text"></span>
-            <button class="btn btn-outline-secondary" type="submit">跳转</button>`;
-        const Input = Jump.elements.namedItem("page");
+    const Jump = Nav.querySelector("form");
+    const Input = Jump.elements.namedItem("page");
+    Jump.addEventListener("submit", Event => {
+        Event.preventDefault();
+        location.href = PageHref(Input.valueAsNumber);
+    });
+
+    return TotalPages => {
+        // An empty board still displays its first page.
+        const PageCount = Math.max(1, TotalPages);
+        const HasNext = Page < PageCount;
+        Next.firstElementChild.textContent = HasNext ? Page + 1 : "›";
+        SetTarget(Next, HasNext ? Page + 1 : null);
+        SetTarget(Last, HasNext ? PageCount : null);
         Input.max = PageCount;
-        Jump.querySelector("span").textContent = "/ " + PageCount;
-        Jump.addEventListener("submit", Event => {
-            Event.preventDefault();
-            location.href = PageHref(Input.valueAsNumber);
-        });
-        Nav.appendChild(Jump);
-    }
+        Input.disabled = PageCount <= 1;
+        Jump.querySelector("button").disabled = Input.disabled;
+        Jump.querySelector(".input-group-text").textContent = "/ " + PageCount;
+    };
 }
 
 // The contest problem switcher, fixed at the left edge, as on the old contest
@@ -7990,9 +8000,9 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                     location.href = "https://www.xmoj.tech/discuss3/newpost.php";
                                 }
                             });
+                            const UpdatePagination = CreateDiscussionPagination(PageURL, Page);
                             const RefreshPostList = (Silent = true) => {
                                 if (!Silent) {
-                                    RenderDiscussionPagination(PageURL, Page);
                                     PostList.children[1].innerHTML = "";
                                     for (let i = 0; i < 10; i++) {
                                         let Row = document.createElement("tr");
@@ -8011,7 +8021,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                 }, async (ResponseData) => {
                                     if (ResponseData.Success == true) {
                                         ErrorElement.style.display = "none";
-                                        RenderDiscussionPagination(PageURL, Page, ResponseData.Data.PageCount);
+                                        UpdatePagination(ResponseData.Data.PageCount);
                                         let Posts = ResponseData.Data.Posts;
                                         PostList.children[1].innerHTML = "";
                                         if (Posts.length == 0) {
@@ -8322,9 +8332,9 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                         }
                                     }
                                 });
+                                const UpdatePagination = CreateDiscussionPagination(PageURL, Page);
                                 let RefreshReply = (Silent = true) => {
                                     if (!Silent) {
-                                        RenderDiscussionPagination(PageURL, Page);
                                         PostTitle.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
                                         PostAuthor.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
                                         PostTime.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
@@ -8351,7 +8361,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                         if (ResponseData.Success == true) {
                                             let OldScrollTop = document.documentElement.scrollTop;
                                             let LockButtons = !IsAdmin && ResponseData.Data.Lock.Locked;
-                                            RenderDiscussionPagination(PageURL, Page, ResponseData.Data.PageCount);
+                                            UpdatePagination(ResponseData.Data.PageCount);
                                             if (!Silent) {
                                                 if (IsAdmin || ResponseData.Data.UserID == CurrentUsername) {
                                                     Delete.style.display = "";
