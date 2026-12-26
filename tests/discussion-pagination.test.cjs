@@ -121,8 +121,14 @@ test('discussion pagination before and after the API responds', async t => {
     await page.evaluate(() => respond(4));
     assert.equal(await total.textContent(), '/ 4');
 
+    await load('discuss.php?pid=123%3Cb%3E&page=9%3Cb%3E');
+    assert.equal(await page.locator('h3').textContent(), '讨论列表 - 题目123');
+    assert.deepEqual(await labels(), ['«', '1', '2', '»']);
+    assert.equal(await page.locator('h3 b, #DiscussionNav b').count(), 0);
+
     await page.setViewportSize({width: 360, height: 800});
     await load('discuss.php?page=3');
+    assert.equal(await page.locator('h3').textContent(), '讨论列表');
     const wrapped = await geometry();
     assert.deepEqual(await labels(), ['«', '2', '3', '4', '»']);
     await page.evaluate(() => respond(8));

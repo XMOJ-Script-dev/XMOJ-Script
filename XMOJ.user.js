@@ -2712,6 +2712,8 @@ function CreateDiscussionPagination(PageURL, Page) {
     };
 
     // Reserve both controls before the request finishes, including on wrapped rows.
+    Nav.className = "d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3";
+    Nav.setAttribute("aria-label", "讨论分页");
     Nav.innerHTML = `<ul class="pagination mb-0" id="DiscussPagination"></ul>
         <form class="input-group flex-nowrap mb-0" style="width: 14rem; max-width: 100%">
             <input type="number" name="page" class="form-control" min="1" required disabled
@@ -2726,7 +2728,11 @@ function CreateDiscussionPagination(PageURL, Page) {
     Current.classList.add("active");
     Current.setAttribute("aria-current", "page");
     const Next = AddPage("", null);
-    Next.innerHTML = `<span class="d-inline-block text-center" style="width: ${String(Page + 1).length}ch">${Page + 1}</span>`;
+    const NextLabel = document.createElement("span");
+    NextLabel.className = "d-inline-block text-center";
+    NextLabel.textContent = Page + 1;
+    NextLabel.style.width = NextLabel.textContent.length + "ch";
+    Next.appendChild(NextLabel);
     const Last = AddPage("»", null);
 
     const Jump = Nav.querySelector("form");
@@ -2738,7 +2744,7 @@ function CreateDiscussionPagination(PageURL, Page) {
 
     const ShowPageCount = PageCount => {
         const HasNext = Page < PageCount;
-        Next.firstElementChild.textContent = HasNext ? Page + 1 : "›";
+        NextLabel.textContent = HasNext ? Page + 1 : "›";
         SetTarget(Next, HasNext ? Page + 1 : null);
         SetTarget(Last, HasNext ? PageCount : null);
         Input.max = PageCount;
@@ -7989,17 +7995,16 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                         const RequestedPage = Number(SearchParams.get("page"));
                         const Page = Number.isSafeInteger(RequestedPage) && RequestedPage > 0 ? RequestedPage : 1;
                         const PageURL = new URL(location.pathname, "https://www.xmoj.tech");
-                        const DiscussionNavHTML = `<nav id="DiscussionNav" aria-label="讨论分页"
-                            class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3"></nav>`;
                         if (location.pathname == "/discuss3/discuss.php") {
                             document.title = "讨论列表";
                             let ProblemID = parseInt(SearchParams.get("pid"));
                             let BoardID = parseInt(SearchParams.get("bid"));
                             if (!isNaN(ProblemID)) PageURL.searchParams.set("pid", ProblemID);
                             if (!isNaN(BoardID)) PageURL.searchParams.set("bid", BoardID);
-                            if (document.querySelector("body > div > div") != null) document.querySelector("body > div > div").innerHTML = `<h3>讨论列表${(isNaN(ProblemID) ? "" : ` - 题目` + ProblemID)}</h3>
+                            const ListContainer = document.querySelector("body > div > div");
+                            ListContainer.innerHTML = `<h3>讨论列表</h3>
                     <button id="NewPost" type="button" class="btn btn-primary">发布新讨论</button>
-                    ${DiscussionNavHTML}
+                    <nav id="DiscussionNav"></nav>
                     <div id="GotoBoard"></div>
                     <div id="ErrorElement" class="alert alert-danger" role="alert" style="display: none;"></div>
                     <table id="PostList" class="table table-hover">
@@ -8017,6 +8022,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                         <tbody>
                         </tbody>
                     </table>`;
+                            if (!isNaN(ProblemID)) ListContainer.querySelector("h3").textContent += " - 题目" + ProblemID;
                             NewPost.addEventListener("click", () => {
                                 if (!isNaN(ProblemID)) {
                                     location.href = "https://www.xmoj.tech/discuss3/newpost.php?pid=" + ProblemID;
@@ -8281,7 +8287,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                             </span>
                         </div>
                         <div id="PostReplies"></div>
-                        ${DiscussionNavHTML}
+                        <nav id="DiscussionNav"></nav>
                         <div>
                             <div class="container p-0 m-0">
                                 <div class="row">
