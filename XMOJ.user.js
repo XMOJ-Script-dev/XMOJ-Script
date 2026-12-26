@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         XMOJ
-// @version      4.1.1
+// @version      4.1.2
 // @description  XMOJ增强脚本
 // @author       @XMOJ-Script-dev, @langningchen and the community
 // @namespace    https://github/langningchen
@@ -2681,6 +2681,106 @@ GM_registerMenuCommand("重置数据", () => {
         location.reload();
     }
 });
+
+function CreateDiscussionPagination(PageURL, Page) {
+    const Nav = document.getElementById("DiscussionNav");
+    const PageHref = Target => {
+        const Destination = new URL(PageURL);
+        Destination.searchParams.set("page", Target);
+        return Destination.href;
+    };
+    const SetTarget = (Link, Target) => {
+        Link.parentElement.classList.toggle("disabled", Target == null);
+        if (Target == null) {
+            Link.removeAttribute("href");
+            Link.setAttribute("aria-disabled", "true");
+        } else {
+            Link.href = PageHref(Target);
+            Link.removeAttribute("aria-disabled");
+        }
+    };
+    const AddPage = (Label, Target) => {
+        const Item = document.createElement("li");
+        Item.className = "page-item";
+        const Link = document.createElement("a");
+        Link.className = "page-link";
+        Link.textContent = Label;
+        Item.appendChild(Link);
+        Pagination.appendChild(Item);
+        SetTarget(Link, Target);
+        return Link;
+    };
+
+    // Reserve both controls before the request finishes, including on wrapped rows.
+    Nav.className = "d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3";
+    Nav.setAttribute("aria-label", "讨论分页");
+    Nav.innerHTML = `<ul class="pagination mb-0" id="DiscussPagination"></ul>
+        <form class="input-group flex-nowrap mb-0" style="width: 14rem; max-width: 100%">
+            <input type="number" name="page" class="form-control" min="1" required disabled
+                placeholder="页码" aria-label="跳转到页码">
+            <span class="input-group-text justify-content-center px-1" style="width: 5rem">/ …</span>
+            <button class="btn btn-outline-secondary" type="submit" disabled>跳转</button>
+        </form>`;
+    const Pagination = Nav.querySelector("ul");
+    AddPage("«", Page > 1 ? 1 : null);
+    if (Page > 1) AddPage(Page - 1, Page - 1);
+    const Current = AddPage(Page, Page);
+    Current.classList.add("active");
+    Current.setAttribute("aria-current", "page");
+    const Next = AddPage("", null);
+    const NextLabel = document.createElement("span");
+    NextLabel.className = "d-inline-block text-center";
+    NextLabel.textContent = Page + 1;
+    NextLabel.style.width = NextLabel.textContent.length + "ch";
+    Next.appendChild(NextLabel);
+    const Last = AddPage("»", null);
+
+    const Jump = Nav.querySelector("form");
+    const Input = Jump.elements.namedItem("page");
+    Jump.addEventListener("submit", Event => {
+        Event.preventDefault();
+        location.href = PageHref(Input.valueAsNumber);
+    });
+
+    const ShowPageCount = PageCount => {
+        const HasNext = Page < PageCount;
+        NextLabel.textContent = HasNext ? Page + 1 : "›";
+        SetTarget(Next, HasNext ? Page + 1 : null);
+        SetTarget(Last, HasNext ? PageCount : null);
+        Input.max = PageCount;
+        Input.disabled = PageCount <= 1;
+        Jump.querySelector("button").disabled = Input.disabled;
+        Jump.querySelector(".input-group-text").textContent = "/ " + PageCount;
+    };
+
+    // PageURL contains the list filters or thread ID, but never the current page.
+    const CacheKey = "UserScript-User-" + CurrentUsername + "-DiscussionPageCounts";
+    const ReadCounts = () => {
+        try {
+            const Entries = JSON.parse(localStorage.getItem(CacheKey) || "[]");
+            return Entries.filter(Entry => Entry?.expires > Date.now() &&
+                Number.isSafeInteger(Entry.count) && Entry.count > 0);
+        } catch {
+            return [];
+        }
+    };
+    const Cached = ReadCounts().find(Entry => Entry.url === PageURL.href);
+    if (Cached && Cached.count >= Page) ShowPageCount(Cached.count);
+
+    return TotalPages => {
+        if (!Number.isSafeInteger(TotalPages) || TotalPages < 0) return;
+        // An empty board still displays its first page.
+        const Count = Math.max(1, TotalPages);
+        ShowPageCount(Count);
+        try {
+            const Entries = ReadCounts().filter(Entry => Entry.url !== PageURL.href);
+            Entries.unshift({url: PageURL.href, count: Count, expires: Date.now() + 24 * 60 * 60 * 1000});
+            localStorage.setItem(CacheKey, JSON.stringify(Entries.slice(0, 100)));
+        } catch {
+            // Storage may be blocked or full. The live pager still works.
+        }
+    };
+}
 
 // The contest problem switcher, fixed at the left edge, as on the old contest
 // problem pages. Labels come from each problem's URL, since the list order does not
@@ -7892,22 +7992,19 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                 } else if (location.pathname.indexOf("/discuss3") != -1) {
                     if (UtilityEnabled("Discussion")) {
                         Discussion.classList.add("active");
+                        const RequestedPage = Number(SearchParams.get("page"));
+                        const Page = Number.isSafeInteger(RequestedPage) && RequestedPage > 0 ? RequestedPage : 1;
+                        const PageURL = new URL(location.pathname, "https://www.xmoj.tech");
                         if (location.pathname == "/discuss3/discuss.php") {
                             document.title = "讨论列表";
                             let ProblemID = parseInt(SearchParams.get("pid"));
                             let BoardID = parseInt(SearchParams.get("bid"));
-                            let Page = Number(SearchParams.get("page")) || 1;
-                            if (document.querySelector("body > div > div") != null) document.querySelector("body > div > div").innerHTML = `<h3>讨论列表${(isNaN(ProblemID) ? "" : ` - 题目` + ProblemID)}</h3>
+                            if (!isNaN(ProblemID)) PageURL.searchParams.set("pid", ProblemID);
+                            if (!isNaN(BoardID)) PageURL.searchParams.set("bid", BoardID);
+                            const ListContainer = document.querySelector("body > div > div");
+                            ListContainer.innerHTML = `<h3>讨论列表</h3>
                     <button id="NewPost" type="button" class="btn btn-primary">发布新讨论</button>
-                    <nav>
-                    <ul class="pagination justify-content-center" id="DiscussPagination">
-                    <li class="page-item"><a class="page-link" href="#"><span>&laquo;</span></a></li>
-                    <li class="page-item"><a class="page-link" href="#">${Page - 1}</a></li>
-                    <li class="page-item"><a class="page-link active" href="#">${Page}</a></li>
-                    <li class="page-item"><a class="page-link" href="#">${Page + 1}</a></li>
-                    <li class="page-item"><a class="page-link" href="#"><span>&raquo;</span></a></li>
-                    </ul>
-                    </nav>
+                    <nav id="DiscussionNav"></nav>
                     <div id="GotoBoard"></div>
                     <div id="ErrorElement" class="alert alert-danger" role="alert" style="display: none;"></div>
                     <table id="PostList" class="table table-hover">
@@ -7925,6 +8022,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                         <tbody>
                         </tbody>
                     </table>`;
+                            if (!isNaN(ProblemID)) ListContainer.querySelector("h3").textContent += " - 题目" + ProblemID;
                             NewPost.addEventListener("click", () => {
                                 if (!isNaN(ProblemID)) {
                                     location.href = "https://www.xmoj.tech/discuss3/newpost.php?pid=" + ProblemID;
@@ -7934,6 +8032,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                     location.href = "https://www.xmoj.tech/discuss3/newpost.php";
                                 }
                             });
+                            const UpdatePagination = CreateDiscussionPagination(PageURL, Page);
                             const RefreshPostList = (Silent = true) => {
                                 if (!Silent) {
                                     PostList.children[1].innerHTML = "";
@@ -7954,21 +8053,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                 }, async (ResponseData) => {
                                     if (ResponseData.Success == true) {
                                         ErrorElement.style.display = "none";
-                                        if (!Silent) {
-                                            DiscussPagination.children[0].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=1";
-                                            DiscussPagination.children[1].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + (Page - 1);
-                                            DiscussPagination.children[2].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + Page;
-                                            DiscussPagination.children[3].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + (Page + 1);
-                                            DiscussPagination.children[4].children[0].href = "https://www.xmoj.tech/discuss3/discuss.php?" + (isNaN(ProblemID) ? "" : "pid=" + ProblemID + "&") + (isNaN(BoardID) ? "" : "bid=" + BoardID + "&") + "page=" + ResponseData.Data.PageCount;
-                                            if (Page <= 1) {
-                                                DiscussPagination.children[0].classList.add("disabled");
-                                                DiscussPagination.children[1].remove();
-                                            }
-                                            if (Page >= ResponseData.Data.PageCount) {
-                                                DiscussPagination.children[DiscussPagination.children.length - 1].classList.add("disabled");
-                                                DiscussPagination.children[DiscussPagination.children.length - 2].remove();
-                                            }
-                                        }
+                                        UpdatePagination(ResponseData.Data.PageCount);
                                         let Posts = ResponseData.Data.Posts;
                                         PostList.children[1].innerHTML = "";
                                         if (Posts.length == 0) {
@@ -8188,7 +8273,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                 location.href = "https://www.xmoj.tech/discuss3/discuss.php";
                             } else {
                                 let ThreadID = SearchParams.get("tid");
-                                let Page = Number(SearchParams.get("page")) || 1;
+                                PageURL.searchParams.set("tid", ThreadID);
                                 if (document.querySelector("body > div > div") != null) document.querySelector("body > div > div").innerHTML = `<h3 id="PostTitle"></h3>
                         <div class="row mb-3">
                             <span class="col-5 text-muted">作者：<div style="display: inline-block;" id="PostAuthor"></div></span>
@@ -8202,15 +8287,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                             </span>
                         </div>
                         <div id="PostReplies"></div>
-                        <nav>
-                            <ul class="pagination justify-content-center" id="DiscussPagination">
-                                <li class="page-item"><a class="page-link" href="#"><span>&laquo;</span></a></li>
-                                <li class="page-item"><a class="page-link" href="#">${(Page - 1)}</a></li>
-                                <li class="page-item"><a class="page-link active" href="#">${Page}</a></li>
-                                <li class="page-item"><a class="page-link" href="#">${(Page + 1)}</a></li>
-                                <li class="page-item"><a class="page-link" href="#"><span>&raquo;</span></a></li>
-                            </ul>
-                        </nav>
+                        <nav id="DiscussionNav"></nav>
                         <div>
                             <div class="container p-0 m-0">
                                 <div class="row">
@@ -8287,6 +8364,7 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                         }
                                     }
                                 });
+                                const UpdatePagination = CreateDiscussionPagination(PageURL, Page);
                                 let RefreshReply = (Silent = true) => {
                                     if (!Silent) {
                                         PostTitle.innerHTML = `<span class="placeholder col-${Math.ceil(Math.random() * 6)}"></span>`;
@@ -8315,20 +8393,8 @@ cerr<<b93(gz(rd()))<<endl;abort();}
                                         if (ResponseData.Success == true) {
                                             let OldScrollTop = document.documentElement.scrollTop;
                                             let LockButtons = !IsAdmin && ResponseData.Data.Lock.Locked;
+                                            UpdatePagination(ResponseData.Data.PageCount);
                                             if (!Silent) {
-                                                DiscussPagination.children[0].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=1";
-                                                DiscussPagination.children[1].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + (Page - 1);
-                                                DiscussPagination.children[2].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + Page;
-                                                DiscussPagination.children[3].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + (Page + 1);
-                                                DiscussPagination.children[4].children[0].href = "https://www.xmoj.tech/discuss3/thread.php?tid=" + ThreadID + "&page=" + ResponseData.Data.PageCount;
-                                                if (Page <= 1) {
-                                                    DiscussPagination.children[0].classList.add("disabled");
-                                                    DiscussPagination.children[1].remove();
-                                                }
-                                                if (Page >= ResponseData.Data.PageCount) {
-                                                    DiscussPagination.children[DiscussPagination.children.length - 1].classList.add("disabled");
-                                                    DiscussPagination.children[DiscussPagination.children.length - 2].remove();
-                                                }
                                                 if (IsAdmin || ResponseData.Data.UserID == CurrentUsername) {
                                                     Delete.style.display = "";
                                                 }
