@@ -30,15 +30,22 @@ test('discussion pagination before and after the API responds', async t => {
         ? route.fulfill({contentType: 'text/html', body: '<!doctype html><div><div></div></div><a id="Discussion"></a>'})
         : route.abort());
 
-    async function load(route) {
+    async function load(route, {user = 'viewer', advance = 0, blockStorage = false} = {}) {
         await page.goto('https://www.xmoj.tech/discuss3/' + route);
         await page.addStyleTag({content: layout});
-        await page.evaluate(() => {
+        await page.evaluate(({user, advance, blockStorage}) => {
+            if (advance) {
+                const now = Date.now();
+                Date.now = () => now + advance;
+            }
+            if (blockStorage) Object.defineProperty(window, 'localStorage', {
+                get() { throw new Error('Storage blocked'); }
+            });
             window.SearchParams = new URLSearchParams(location.search);
             window.unsafeWindow = window;
             window.UtilityEnabled = () => true;
             window.IsAdmin = false;
-            window.CurrentUsername = 'viewer';
+            window.CurrentUsername = user;
             window.Style = document.createElement('style');
             window.escapeHTML = text => text;
             window.GetRelativeTime = window.GetUsernameHTML = window.RenderMathJax = () => {};
@@ -49,7 +56,7 @@ test('discussion pagination before and after the API responds', async t => {
                     }});
                 }
             };
-        });
+        }, {user, advance, blockStorage});
         await page.addScriptTag({content: pager + '\n' + discussion});
     }
 
@@ -63,8 +70,10 @@ test('discussion pagination before and after the API responds', async t => {
     });
     const labels = () => page.locator('#DiscussPagination .page-link').allTextContents();
     const input = page.locator('#DiscussionNav input');
+    const total = page.locator('#DiscussionNav .input-group-text');
     for (const route of ['discuss.php?pid=123&bid=4', 'thread.php?tid=42']) {
         await load(route);
+        assert.equal(await total.textContent(), '/ …');
         assert.deepEqual(await labels(), ['«', '1', '2', '»']);
         assert.equal(await page.locator('#DiscussPagination li:first-child.disabled a:not([href])').count(), 1);
         const pending = await geometry();
@@ -83,7 +92,34 @@ test('discussion pagination before and after the API responds', async t => {
         if (route.startsWith('thread')) await input.press('Enter');
         else await page.getByRole('button', {name: '跳转'}).click();
         await page.waitForURL(target, {timeout: 3000});
+
+        // Revisit the same list or thread on a different page with the API pending.
+        await load(route + '&page=7');
+        assert.equal(await total.textContent(), '/ 10');
+        assert.equal(await input.getAttribute('max'), '10');
+        await input.fill('8');
+        const cached = await geometry();
+        await page.evaluate(() => respond(9));
+        assert.deepEqual(await geometry(), cached);
+        assert.equal(await total.textContent(), '/ 9');
+        assert.equal(await input.inputValue(), '8');
+        assert.equal(await input.getAttribute('max'), '9');
+        await load(route);
+        assert.equal(await total.textContent(), '/ 9');
     }
+
+    for (const route of ['discuss.php?pid=123&bid=5', 'discuss.php?pid=456&bid=4', 'thread.php?tid=43']) {
+        await load(route);
+        assert.equal(await total.textContent(), '/ …');
+    }
+    await load('thread.php?tid=42', {user: 'another'});
+    assert.equal(await total.textContent(), '/ …');
+    await load('thread.php?tid=42', {advance: 25 * 60 * 60 * 1000});
+    assert.equal(await total.textContent(), '/ …');
+    await load('thread.php?tid=42', {blockStorage: true});
+    assert.equal(await total.textContent(), '/ …');
+    await page.evaluate(() => respond(4));
+    assert.equal(await total.textContent(), '/ 4');
 
     await page.setViewportSize({width: 360, height: 800});
     await load('discuss.php?page=3');
@@ -110,5 +146,5 @@ test('discussion pagination before and after the API responds', async t => {
     assert.equal(await page.locator('#DiscussPagination [href]').count(), 1);
     await page.evaluate(() => respond(0));
     assert.deepEqual(await geometry(), single);
-    assert.equal(await page.locator('#DiscussionNav .input-group-text').textContent(), '/ 1');
+    assert.equal(await total.textContent(), '/ 1');
 });

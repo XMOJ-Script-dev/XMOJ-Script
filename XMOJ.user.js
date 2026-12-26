@@ -2736,9 +2736,7 @@ function CreateDiscussionPagination(PageURL, Page) {
         location.href = PageHref(Input.valueAsNumber);
     });
 
-    return TotalPages => {
-        // An empty board still displays its first page.
-        const PageCount = Math.max(1, TotalPages);
+    const ShowPageCount = PageCount => {
         const HasNext = Page < PageCount;
         Next.firstElementChild.textContent = HasNext ? Page + 1 : "›";
         SetTarget(Next, HasNext ? Page + 1 : null);
@@ -2747,6 +2745,34 @@ function CreateDiscussionPagination(PageURL, Page) {
         Input.disabled = PageCount <= 1;
         Jump.querySelector("button").disabled = Input.disabled;
         Jump.querySelector(".input-group-text").textContent = "/ " + PageCount;
+    };
+
+    // PageURL contains the list filters or thread ID, but never the current page.
+    const CacheKey = "UserScript-User-" + CurrentUsername + "-DiscussionPageCounts";
+    const ReadCounts = () => {
+        try {
+            const Entries = JSON.parse(localStorage.getItem(CacheKey) || "[]");
+            return Entries.filter(Entry => Entry?.expires > Date.now() &&
+                Number.isSafeInteger(Entry.count) && Entry.count > 0);
+        } catch {
+            return [];
+        }
+    };
+    const Cached = ReadCounts().find(Entry => Entry.url === PageURL.href);
+    if (Cached && Cached.count >= Page) ShowPageCount(Cached.count);
+
+    return TotalPages => {
+        if (!Number.isSafeInteger(TotalPages) || TotalPages < 0) return;
+        // An empty board still displays its first page.
+        const Count = Math.max(1, TotalPages);
+        ShowPageCount(Count);
+        try {
+            const Entries = ReadCounts().filter(Entry => Entry.url !== PageURL.href);
+            Entries.unshift({url: PageURL.href, count: Count, expires: Date.now() + 24 * 60 * 60 * 1000});
+            localStorage.setItem(CacheKey, JSON.stringify(Entries.slice(0, 100)));
+        } catch {
+            // Storage may be blocked or full. The live pager still works.
+        }
     };
 }
 
