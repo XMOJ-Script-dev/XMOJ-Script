@@ -8,6 +8,7 @@ const {webcrypto, createHash} = require('node:crypto');
 const source = fs.readFileSync(path.join(__dirname, '../XMOJ.user.js'), 'utf8');
 const api = source.slice(source.indexOf('let RequestAPI = ('), source.indexOf('let SyncSettingsToCloud = ('));
 const notifications = source.slice(source.indexOf('// WebSocket Notification System'), source.indexOf('function CreateAndShowBBSMentionToast('));
+const menuLogout = source.match(/^function LogOut\(\) \{[\s\S]*?^}/m)[0];
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const invalid = {Success: false, Data: {TokenInvalid: true}};
 const issued = token => ({Success: true, Data: {Token: token}});
@@ -19,6 +20,7 @@ const pendingKeys = storage => Object.keys(storage).filter(key => key.startsWith
 
 function Page(storage = {}, settings = {}) {
     const requests = [], sockets = [], logs = [], native = [], failures = [], timers = [];
+    const navigationTimers = new Set();
     let click;
     const log = (...args) => logs.push(args);
     const context = vm.createContext({
@@ -26,10 +28,15 @@ function Page(storage = {}, settings = {}) {
         CryptoJS: {SHA256: value => createHash('sha256').update(value).digest('hex')},
         location: new URL('https://fixture.test/index.php'),
         document: {cookie: 'PHPSESSID=sample-session', addEventListener: (name, fn) => { click = fn; }},
-        window: Object.assign(new EventTarget(), {fetch: async (url, options) => {
-            native.push({url, options});
-            return settings.fetch ? settings.fetch(url, options) : {ok: true};
-        }}),
+        clearCredential() {}, GM: {cookie: {set: async () => {}}},
+        window: Object.assign(new EventTarget(), {
+            setTimeout(fn) { navigationTimers.add(fn); return fn; },
+            clearTimeout(fn) { navigationTimers.delete(fn); },
+            fetch: async (url, options) => {
+                native.push({url, options});
+                return settings.fetch ? settings.fetch(url, options) : {ok: true};
+            }
+        }),
         GM_info: {script: {version: 'test'}}, UtilityEnabled: key => settings[key] ?? key === 'RedactLogs',
         GM_getValue: (key, fallback) => storage[key] ?? fallback,
         GM_setValue: (key, value) => { storage[key] = value; },
@@ -57,9 +64,9 @@ function Page(storage = {}, settings = {}) {
         failure: error => failures.push(error)
     });
     const run = code => vm.runInContext(code, context);
-    run(api + notifications + '\nInterceptNativeLogout(); RetryPendingLogouts();');
+    run(api + notifications + menuLogout + '\nInterceptNativeLogout(); RetryPendingLogouts();');
     return {
-        storage, context, run, requests, sockets, logs, native, failures, timers,
+        storage, context, run, requests, sockets, logs, native, failures, timers, navigationTimers,
         session: () => run('ReadBackendSession()'),
         actions: () => requests.map(request => request.action),
         request: () => run('RequestAPI("GetUserInfo", {}, null, failure)'),
@@ -103,15 +110,28 @@ test('classic navigation releases only its own logout and allows immediate sign-
     const storage = {};
     const first = Page(storage), second = Page(storage);
     first.classicLogout();
-    second.classicLogout();
+    second.run('LogOut()');
     await flush();
     assert.equal(first.context.location.pathname, '/logout.php');
+    assert.equal(second.context.location.pathname, '/logout.php');
     first.context.window.dispatchEvent(new Event('pagehide'));
     assert.equal(Page(storage).run('LogoutInProgress()'), true);
     second.context.window.dispatchEvent(new Event('pagehide'));
+    assert.equal(second.navigationTimers.size, 0);
     const fresh = Page(storage);
     fresh.request();
     assert.deepEqual(fresh.actions(), ['Login']);
+});
+
+test('cancelled classic navigation releases the guard without a late pagehide clearing the user', async () => {
+    const page = Page();
+    page.classicLogout();
+    await flush();
+    const [expire] = page.navigationTimers;
+    expire();
+    page.context.window.dispatchEvent(new Event('pagehide'));
+    page.request();
+    assert.deepEqual(page.actions(), ['Login']);
 });
 
 test('web logout releases the local guard and waits for a fresh same-tab login', async () => {

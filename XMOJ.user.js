@@ -2274,6 +2274,25 @@ function FinishNativeLogout(marker) {
     localLogouts.delete(marker);
     backendTokenFailure = null;
 }
+function NavigateToLogout(url) {
+    const reconnect = !!(notificationSocket || notificationSocketReconnectTimer);
+    RevokeBackendToken(marker => {
+        // Release only this navigation's marker. A cancelled navigation never
+        // fires pagehide, so the local guard needs a fallback as well.
+        const leave = () => {
+            window.clearTimeout(timeout);
+            CurrentUsername = "";
+            FinishNativeLogout(marker);
+        };
+        const timeout = window.setTimeout(() => {
+            window.removeEventListener("pagehide", leave);
+            FinishNativeLogout(marker);
+            if (reconnect) ReconnectNotificationSocket();
+        }, 60000);
+        window.addEventListener("pagehide", leave, {once: true});
+        location.href = url;
+    });
+}
 // The site's own logout, the classic logout.php link or the /web app's
 // POST /api/logout, knows nothing of our token, which outlives xmoj
 // sessions on purpose. Revoke it on the way out.
@@ -2283,14 +2302,7 @@ let InterceptNativeLogout = () => {
         if (!link || link.origin !== location.origin || link.pathname !== "/logout.php") return;
         Event.preventDefault();
         Event.stopImmediatePropagation();
-        RevokeBackendToken(marker => {
-            // Keep other tabs blocked until the browser commits the navigation.
-            window.addEventListener("pagehide", () => {
-                CurrentUsername = "";
-                FinishNativeLogout(marker);
-            }, {once: true});
-            location.href = link.href;
-        });
+        NavigateToLogout(link.href);
     }, true);
     let pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     let nativeFetch = pageWindow.fetch;
@@ -3362,9 +3374,7 @@ function InitializeAccountBadgeEditor() {
 
 function LogOut() {
     clearCredential();
-    RevokeBackendToken(() => {
-        location.href = "https://www.xmoj.tech/logout.php";
-    });
+    NavigateToLogout("https://www.xmoj.tech/logout.php");
     GM.cookie.set({
         name: 'PHPSESSID',
         value: (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).substring(0, 28),
