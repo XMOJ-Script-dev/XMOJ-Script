@@ -4090,6 +4090,25 @@
                 }
             ],
             "Notes": "<p>修复了退出后立即登录同一账号时，插件仍提示「正在退出登录」的问题。新版页面重新登录后无需刷新即可恢复插件请求。其他标签页退出账号时中断的通知连接也会自动重试。</p>"
+        },
+        "4.2.0": {
+            "UpdateDate": 1798725392252,
+            "Prerelease": false,
+            "UpdateContents": [
+                {
+                    "PR": 1077,
+                    "Description": "Fix session races during logout, account changes and notification startup"
+                },
+                {
+                    "PR": 1080,
+                    "Description": "修复讨论区加载时显示第 0 页的问题，支持按页码跳转"
+                },
+                {
+                    "PR": 1083,
+                    "Description": "Fix quick re-login after logout and resume notification retries across tabs"
+                }
+            ],
+            "Notes": "<p>这是 2026 年的最后一个稳定版。感谢大家这一年的使用、反馈和贡献，祝大家新年快乐！</p>\n<p><strong>如果你已安装之前的 4.2.0 预发布版，请手动重新安装本次正式版。</strong>两个版本的版本号相同，脚本管理器可能不会自动更新。</p>\n<p>讨论区和帖子回复加载时不再显示「第 0 页」。有多页时，输入页码后按回车或点击「跳转」即可直达目标页，当前板块、题目或帖子会保持不变。</p>\n<p>退出后立即重新登录同一账号，插件不再提示「正在退出登录」。在新版页面重新登录后，插件无需刷新即可恢复请求。其他标签页退出时中断的通知连接会自动重试。</p>\n<p>修复了代码比较组件下载失败导致插件无法启动的问题。Monaco 编辑器的加载脚本下载失败时，会改从备用站点获取相同版本。</p>"
         }
     }
 }
