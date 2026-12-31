@@ -4090,6 +4090,17 @@
                 }
             ],
             "Notes": "<p>4.2.0 为候选版本，未作为稳定版发布。</p>"
+        },
+        "4.2.1": {
+            "UpdateDate": 1798724654361,
+            "Prerelease": true,
+            "UpdateContents": [
+                {
+                    "PR": 1083,
+                    "Description": "Fix quick re-login after logout and resume notification retries across tabs"
+                }
+            ],
+            "Notes": "<p>修复了退出后立即登录同一账号时，插件仍提示「正在退出登录」的问题。新版页面重新登录后无需刷新即可恢复插件请求。其他标签页退出账号时中断的通知连接也会自动重试。</p>"
         }
     }
 }
