@@ -8,7 +8,8 @@
                     "PR": 0,
                     "Description": ""
                 }
-            ]
+            ],
+            "Notes": "对不起，先前的更新历史已被删除"
         },
         "1.0.201": {
             "UpdateDate": 1696315453970,
@@ -4056,6 +4057,58 @@
                 }
             ],
             "Notes": "<p>论坛、短消息和通知现在使用插件自己的会话令牌，减少反复登录验证。调试日志默认隐藏登录凭证。</p>\n<p>新增「注销所有设备」，可让所有设备上的插件登录凭证失效。其他设备上的 XMOJ 账号仍会保持登录，插件可能会自动重新登录。<strong>如果怀疑账号被他人使用，请先修改 XMOJ 密码，再使用此功能。</strong></p>\n<p>新版比赛页面的题目切换器不再遮挡题面。开启文字替换后，在比赛中切换题目也能把「小明」替换为「高老师」。查看自己的个人中心时，页面会隐藏「短消息」按钮。</p>\n<p>想抢先体验测试版，可以在设置里开启「调试模式」。开发者使用的「本地调试模式」不再参与云同步，开启后可在页面底部一键关闭。</p>"
+        },
+        "4.1.1": {
+            "UpdateDate": 1797086150471,
+            "Prerelease": true,
+            "UpdateContents": [
+                {
+                    "PR": 1077,
+                    "Description": "Fix session races during logout, account changes and notification startup"
+                }
+            ],
+            "Notes": "<p>修复了 Gitee 连接中断导致插件无法加载的问题，代码比较组件改由 cdnjs 提供。Monaco 编辑器在主站加载失败时会尝试从备用站点加载相同版本。</p>\n<p>修复了登录请求尚未完成时退出账号，插件仍可能保存登录凭证的问题。切换账号或在多个标签页中使用插件时，迟到的响应也不会再误删新凭证。网络中断时，插件会在下次加载页面时重试注销。</p>"
+        },
+        "4.1.2": {
+            "UpdateDate": 1798285782347,
+            "Prerelease": true,
+            "UpdateContents": [
+                {
+                    "PR": 1080,
+                    "Description": "修复讨论区加载时显示第 0 页的问题，支持按页码跳转"
+                }
+            ],
+            "Notes": "<p>讨论列表和帖子回复在加载时不再显示第 0 页。有多页时，可输入页码并按回车或点击「跳转」，直接前往指定页。跳转会保留当前板块、题目或帖子。</p>"
+        },
+        "4.1.3": {
+            "UpdateDate": 1798725129226,
+            "Prerelease": true,
+            "UpdateContents": [
+                {
+                    "PR": 1083,
+                    "Description": "Fix quick re-login after logout and resume notification retries across tabs"
+                }
+            ],
+            "Notes": "<p>修复了退出后立即登录同一账号时，插件仍提示「正在退出登录」的问题。新版页面重新登录后无需刷新即可恢复插件请求。其他标签页退出账号时中断的通知连接也会自动重试。</p>"
+        },
+        "4.2.0": {
+            "UpdateDate": 1798725392252,
+            "Prerelease": false,
+            "UpdateContents": [
+                {
+                    "PR": 1077,
+                    "Description": "Fix session races during logout, account changes and notification startup"
+                },
+                {
+                    "PR": 1080,
+                    "Description": "修复讨论区加载时显示第 0 页的问题，支持按页码跳转"
+                },
+                {
+                    "PR": 1083,
+                    "Description": "Fix quick re-login after logout and resume notification retries across tabs"
+                }
+            ],
+            "Notes": "<p>这是 2026 年的最后一个稳定版。感谢大家这一年的使用、反馈和贡献，祝大家新年快乐！</p>\n<p><strong>如果你已安装之前的 4.2.0 预发布版，请手动重新安装本次正式版。</strong>两个版本的版本号相同，脚本管理器可能不会自动更新。</p>\n<p>讨论区和帖子回复加载时不再显示「第 0 页」。有多页时，输入页码后按回车或点击「跳转」即可直达目标页，当前板块、题目或帖子会保持不变。</p>\n<p>退出后立即重新登录同一账号，插件不再提示「正在退出登录」。在新版页面重新登录后，插件无需刷新即可恢复请求。其他标签页退出时中断的通知连接会自动重试。</p>\n<p>修复了代码比较组件下载失败导致插件无法启动的问题。Monaco 编辑器的加载脚本下载失败时，会改从备用站点获取相同版本。</p>"
         }
     }
 }

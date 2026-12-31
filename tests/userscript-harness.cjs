@@ -53,6 +53,8 @@ function Shims(resources) {
   window.GM_setClipboard = (text) => { window.__harnessClipboard = text; };
   window.GM_getResourceText = (name) => (${JSON.stringify(resources)})[name] || "";
   window.GM_setValue = () => {};
+  window.GM_listValues = () => [];
+  window.GM_deleteValue = () => {};
   window.GM_getValue = (key, fallback) => fallback;
   window.GM_cookie = { list: (query, callback) => callback([], null) };
   window.GM_xmlhttpRequest = (options) => { if (options.onerror) setTimeout(() => options.onerror(new Error("blocked by harness")), 0); };
