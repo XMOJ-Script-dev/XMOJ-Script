@@ -8,6 +8,7 @@ const {webcrypto, createHash} = require('node:crypto');
 const source = fs.readFileSync(path.join(__dirname, '../XMOJ.user.js'), 'utf8');
 const api = source.slice(source.indexOf('let RequestAPI = ('), source.indexOf('let SyncSettingsToCloud = ('));
 const notifications = source.slice(source.indexOf('// WebSocket Notification System'), source.indexOf('function CreateAndShowBBSMentionToast('));
+const menuLogout = source.match(/^function LogOut\(\) \{[\s\S]*?^}/m)[0];
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const invalid = {Success: false, Data: {TokenInvalid: true}};
 const issued = token => ({Success: true, Data: {Token: token}});
@@ -19,6 +20,7 @@ const pendingKeys = storage => Object.keys(storage).filter(key => key.startsWith
 
 function Page(storage = {}, settings = {}) {
     const requests = [], sockets = [], logs = [], native = [], failures = [], timers = [];
+    const navigationTimers = new Set();
     let click;
     const log = (...args) => logs.push(args);
     const context = vm.createContext({
@@ -26,10 +28,15 @@ function Page(storage = {}, settings = {}) {
         CryptoJS: {SHA256: value => createHash('sha256').update(value).digest('hex')},
         location: new URL('https://fixture.test/index.php'),
         document: {cookie: 'PHPSESSID=sample-session', addEventListener: (name, fn) => { click = fn; }},
-        window: {fetch: async (url, options) => {
-            native.push({url, options});
-            return settings.fetch ? settings.fetch() : {ok: true};
-        }},
+        clearCredential() {}, GM: {cookie: {set: async () => {}}},
+        window: Object.assign(new EventTarget(), {
+            setTimeout(fn) { navigationTimers.add(fn); return fn; },
+            clearTimeout(fn) { navigationTimers.delete(fn); },
+            fetch: async (url, options) => {
+                native.push({url, options});
+                return settings.fetch ? settings.fetch(url, options) : {ok: true};
+            }
+        }),
         GM_info: {script: {version: 'test'}}, UtilityEnabled: key => settings[key] ?? key === 'RedactLogs',
         GM_getValue: (key, fallback) => storage[key] ?? fallback,
         GM_setValue: (key, value) => { storage[key] = value; },
@@ -57,9 +64,9 @@ function Page(storage = {}, settings = {}) {
         failure: error => failures.push(error)
     });
     const run = code => vm.runInContext(code, context);
-    run(api + notifications + '\nInterceptNativeLogout(); RetryPendingLogouts();');
+    run(api + notifications + menuLogout + '\nInterceptNativeLogout(); RetryPendingLogouts();');
     return {
-        storage, context, run, requests, sockets, logs, native, failures, timers,
+        storage, context, run, requests, sockets, logs, native, failures, timers, navigationTimers,
         session: () => run('ReadBackendSession()'),
         actions: () => requests.map(request => request.action),
         request: () => run('RequestAPI("GetUserInfo", {}, null, failure)'),
@@ -98,6 +105,94 @@ for (const ui of ['classic', 'web']) {
         assert.deepEqual(page.actions(), ['Login', 'Logout']);
     });
 }
+
+test('classic navigation releases only its own logout and allows immediate sign-in', async () => {
+    const storage = {};
+    const first = Page(storage), second = Page(storage);
+    first.classicLogout();
+    second.run('LogOut()');
+    await flush();
+    assert.equal(first.context.location.pathname, '/logout.php');
+    assert.equal(second.context.location.pathname, '/logout.php');
+    first.context.window.dispatchEvent(new Event('pagehide'));
+    assert.equal(Page(storage).run('LogoutInProgress()'), true);
+    second.context.window.dispatchEvent(new Event('pagehide'));
+    assert.equal(second.navigationTimers.size, 0);
+    const fresh = Page(storage);
+    fresh.request();
+    assert.deepEqual(fresh.actions(), ['Login']);
+});
+
+test('cancelled classic navigation releases the guard without a late pagehide clearing the user', async () => {
+    const page = Page();
+    page.classicLogout();
+    await flush();
+    const [expire] = page.navigationTimers;
+    expire();
+    page.context.window.dispatchEvent(new Event('pagehide'));
+    page.request();
+    assert.deepEqual(page.actions(), ['Login']);
+});
+
+test('web logout releases the local guard and waits for a fresh same-tab login', async () => {
+    let nav = {loggedIn: false};
+    const page = Page({BackendToken: record('old')}, {
+        fetch: url => url === '/api/logout' ? {ok: true} : Response.json(nav)
+    });
+    await page.connect();
+    const logout = page.context.window.fetch('/api/logout', {method: 'POST'});
+    page.requests[0].reply({Success: true});
+    await logout;
+    assert.equal(page.run('LogoutInProgress()'), false);
+    assert.equal(page.context.CurrentUsername, '');
+    await page.context.window.fetch('/api/nav');
+    nav = {loggedIn: true, userId: 'Viewer'};
+    await page.context.window.fetch('https://other.test/api/nav');
+    page.request();
+    await flush();
+    assert.deepEqual(page.failures, ['用户未登录']);
+    assert.deepEqual(page.actions(), ['Logout']);
+    const response = await page.context.window.fetch('/api/nav');
+    assert.deepEqual(await response.json(), nav);
+    page.request();
+    assert.deepEqual(page.actions(), ['Logout', 'Login']);
+    page.requests[1].reply(issued('fresh'));
+    await flush();
+    assert.deepEqual(page.requests[2].auth, {Token: 'fresh'});
+    assert.equal(page.sockets[1].url.searchParams.get('Token'), 'fresh');
+});
+
+test('one completed web logout cannot release another pending request', async () => {
+    const finishes = [];
+    const page = Page({}, {fetch: () => new Promise(resolve => finishes.push(resolve))});
+    const start = () => page.context.window.fetch('/api/logout', {method: 'POST'});
+    const first = start(), second = start();
+    await flush();
+    finishes[0]({ok: true});
+    await first;
+    assert.equal(page.run('LogoutInProgress()'), true);
+    finishes[1]({ok: true});
+    await second;
+    assert.equal(page.run('LogoutInProgress()'), false);
+});
+
+test('a notification retry waits for another tab to finish logging out', async () => {
+    const storage = {};
+    const tab = Page(storage), other = Page(storage);
+    tab.run('ReconnectNotificationSocket()');
+    other.classicLogout();
+    await flush();
+    tab.timers.shift()();
+    assert.deepEqual(tab.actions(), []);
+    assert.equal(tab.timers.length, 1);
+    other.context.window.dispatchEvent(new Event('pagehide'));
+    tab.timers.shift()();
+    assert.deepEqual(tab.actions(), ['Login']);
+    tab.requests[0].reply(issued('fresh'));
+    await flush();
+    assert.equal(tab.sockets.length, 1);
+    assert.equal(tab.timers.length, 0);
+});
 
 test('parallel notifications and API calls share one login, and socket messages never replace it', async () => {
     const page = Page({}, {DebugMode: true});

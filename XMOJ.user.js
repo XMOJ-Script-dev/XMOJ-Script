@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         XMOJ
-// @version      4.2.0
+// @version      4.1.3
 // @description  XMOJ增强脚本
 // @author       @XMOJ-Script-dev, @langningchen and the community
 // @namespace    https://github/langningchen
@@ -1971,7 +1971,7 @@ let backendLegacyAuth = false;
 let backendTokenFailure = null;
 const backendTokenRetryDelay = 30000;
 // Stop new exchanges during logout and revoke any Login response still in flight.
-let backendLoggingOut = false;
+const localLogouts = new Set();
 // Debug logs get copied into chats and issues; keep credentials out of them.
 // On by default; developers who need the raw values can turn RedactLogs off.
 let RedactCredentials = (Text) => !UtilityEnabled("RedactLogs") ? String(Text) : String(Text).replace(/("(?:Token|SessionID|token)"\s*:\s*")[^"]*"/g, '$1<redacted>"');
@@ -2063,7 +2063,7 @@ function LogoutGeneration() {
     return globalId + ":" + key + ":" + GM_getValue(key, "");
 }
 function LogoutInProgress() {
-    if (backendLoggingOut) return true;
+    if (localLogouts.size) return true;
     for (const key of GM_listValues()) {
         if (!key.startsWith(logoutMarkerPrefix)) continue;
         const marker = GM_getValue(key, null);
@@ -2229,6 +2229,7 @@ let LegacyAuthentication = () => {
 // empty token to select legacy authentication for the rest of this page.
 let GetBackendToken = () => {
     if (LogoutInProgress()) return Promise.reject("正在退出登录");
+    if (!CurrentUsername) return Promise.reject("用户未登录");
     if (backendLegacyAuth) return Promise.resolve("");
     const token = GetStoredBackendToken();
     if (token) return Promise.resolve(token);
@@ -2251,11 +2252,10 @@ let RevokeAllBackendTokens = (CallBack) => {
 // The Login request has a bounded timeout. Let it settle so that even a
 // late response gets revoked before the native logout navigates away.
 let RevokeBackendToken = (callback) => {
-    backendLoggingOut = true;
     const id = NewSessionId();
     const marker = logoutMarkerPrefix + id;
-    // Navigation-based logout has no completion callback. Bound the marker
-    // in case the tab closes or never returns from the classic site.
+    localLogouts.add(marker);
+    // Bound the marker in case navigation stalls or the tab closes unexpectedly.
     GM_setValue(marker, {username: CurrentUsername, expires: Date.now() + 60000});
     GM_setValue(AccountLogoutKey(), id);
     if (notificationSocketReconnectTimer) {
@@ -2269,6 +2269,30 @@ let RevokeBackendToken = (callback) => {
     }
     Promise.allSettled([backendTokenRequest, ...revocations.values()]).then(() => callback(marker));
 };
+function FinishNativeLogout(marker) {
+    GM_deleteValue(marker);
+    localLogouts.delete(marker);
+    backendTokenFailure = null;
+}
+function NavigateToLogout(url) {
+    const reconnect = !!(notificationSocket || notificationSocketReconnectTimer);
+    RevokeBackendToken(marker => {
+        // Release only this navigation's marker. A cancelled navigation never
+        // fires pagehide, so the local guard needs a fallback as well.
+        const leave = () => {
+            window.clearTimeout(timeout);
+            CurrentUsername = "";
+            FinishNativeLogout(marker);
+        };
+        const timeout = window.setTimeout(() => {
+            window.removeEventListener("pagehide", leave);
+            FinishNativeLogout(marker);
+            if (reconnect) ReconnectNotificationSocket();
+        }, 60000);
+        window.addEventListener("pagehide", leave, {once: true});
+        location.href = url;
+    });
+}
 // The site's own logout, the classic logout.php link or the /web app's
 // POST /api/logout, knows nothing of our token, which outlives xmoj
 // sessions on purpose. Revoke it on the way out.
@@ -2278,24 +2302,26 @@ let InterceptNativeLogout = () => {
         if (!link || link.origin !== location.origin || link.pathname !== "/logout.php") return;
         Event.preventDefault();
         Event.stopImmediatePropagation();
-        RevokeBackendToken(() => {
-            location.href = link.href;
-        });
+        NavigateToLogout(link.href);
     }, true);
     let pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     let nativeFetch = pageWindow.fetch;
     if (typeof nativeFetch !== "function") return;
+    let awaitingLogin = null;
     pageWindow.fetch = function (Resource, Options) {
         let target = typeof Resource === "string" || Resource instanceof URL ? String(Resource) : (Resource && Resource.url) || "";
         let method = String((Options && Options.method) || (Resource && Resource.method) || "GET").toUpperCase();
         const args = arguments;
         let isLogout = false;
+        let isNav = false;
         try {
             const url = new URL(target, location.href);
             isLogout = method === "POST" && url.origin === location.origin && url.pathname === "/api/logout";
+            isNav = method === "GET" && url.origin === location.origin && url.pathname === "/api/nav";
         } catch (e) {
         }
         if (isLogout) {
+            const username = CurrentUsername;
             const reconnect = !!(notificationSocket || notificationSocketReconnectTimer);
             return new Promise(resolve => RevokeBackendToken(resolve)).then(async marker => {
                 let succeeded = false;
@@ -2304,13 +2330,28 @@ let InterceptNativeLogout = () => {
                     succeeded = response.ok;
                     return response;
                 } finally {
-                    GM_deleteValue(marker);
-                    if (!succeeded) {
-                        backendLoggingOut = false;
-                        backendTokenFailure = null;
-                        if (reconnect) ReconnectNotificationSocket();
+                    if (succeeded && username === CurrentUsername) {
+                        CurrentUsername = "";
+                        awaitingLogin = {reconnect};
                     }
+                    FinishNativeLogout(marker);
+                    if (!succeeded && reconnect) ReconnectNotificationSocket();
                 }
+            });
+        }
+        // A /web login can complete without a page load. Use the app's own
+        // navigation response, never the account name from before logout.
+        if (isNav && awaitingLogin && !CurrentUsername && !localLogouts.size) {
+            const pending = awaitingLogin;
+            return nativeFetch.apply(this, args).then(async response => {
+                if (!response.ok) return response;
+                const nav = await response.clone().json().catch(() => null);
+                if (pending === awaitingLogin && !CurrentUsername && !localLogouts.size && nav?.loggedIn && nav.userId) {
+                    awaitingLogin = null;
+                    CurrentUsername = nav.userId;
+                    if (pending.reconnect) ConnectNotificationSocket();
+                }
+                return response;
             });
         }
         return nativeFetch.apply(this, args);
@@ -2381,7 +2422,8 @@ let notificationSocketReconnectTimer = null;
 let notificationSocketTokenFailures = 0;
 
 async function ConnectNotificationSocket() {
-    if (LogoutInProgress() || !CurrentUsername) return;
+    if (!CurrentUsername || localLogouts.size) return;
+    if (LogoutInProgress()) return ReconnectNotificationSocket();
     try {
         if (notificationSocketReconnectTimer) {
             clearTimeout(notificationSocketReconnectTimer);
@@ -2390,7 +2432,8 @@ async function ConnectNotificationSocket() {
         // Only Login issues tokens. A slow socket cannot overwrite an HTTP
         // session, and concurrent connects reuse the same pending exchange.
         const token = await GetBackendToken();
-        if (LogoutInProgress() || (!backendLegacyAuth && token !== GetStoredBackendToken())) return;
+        if (LogoutInProgress()) return ReconnectNotificationSocket();
+        if (!backendLegacyAuth && token !== GetStoredBackendToken()) return;
         if (notificationSocket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(notificationSocket.readyState)) return;
         const endpoint = localBackend ? "ws://127.0.0.1:8787" : "wss://api.xmoj-script.uk";
         const url = new URL("/ws/notifications", endpoint);
@@ -2450,7 +2493,7 @@ async function ConnectNotificationSocket() {
             }
             // 4001: the user logged out everywhere and this token is gone.
             // Reconnecting proves the xmoj session again for a new one.
-            if (backendLoggingOut) return;
+            if (localLogouts.size) return;
             if (event.code === 4001) ClearBackendToken(token);
             // A browser can't tell a refused token from being offline, so after
             // a few failed handshakes ask the backend over HTTP. Only a
@@ -2469,7 +2512,7 @@ async function ConnectNotificationSocket() {
 }
 
 function ReconnectNotificationSocket() {
-    if (backendLoggingOut || notificationSocketReconnectTimer) return;
+    if (!CurrentUsername || localLogouts.size || notificationSocketReconnectTimer) return;
     const delay = Math.min(notificationSocketReconnectDelay * Math.pow(2, notificationSocketReconnectAttempts), 30000);
     notificationSocketReconnectAttempts++;
 
@@ -2478,6 +2521,7 @@ function ReconnectNotificationSocket() {
     }
 
     notificationSocketReconnectTimer = setTimeout(() => {
+        notificationSocketReconnectTimer = null;
         ConnectNotificationSocket();
     }, delay);
 }
@@ -3330,9 +3374,7 @@ function InitializeAccountBadgeEditor() {
 
 function LogOut() {
     clearCredential();
-    RevokeBackendToken(() => {
-        location.href = "https://www.xmoj.tech/logout.php";
-    });
+    NavigateToLogout("https://www.xmoj.tech/logout.php");
     GM.cookie.set({
         name: 'PHPSESSID',
         value: (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).substring(0, 28),
